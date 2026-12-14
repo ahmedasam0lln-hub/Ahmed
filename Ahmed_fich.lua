@@ -1,6 +1,6 @@
 --[[
-    Ahmed Essam | Northstar Shark Tracker & Anti-AFK
-    مراقبة وتفضيل تلقائي لـ Northstar Shark فقط بخط رفيع وخفيف + Anti-AFK
+    Ahmed Essam | Northstar Shark Tracker & Anti-AFK (Cleaned)
+    مراقبة Northstar Shark بخط رفيع وخفيف + تحكم حقيقي بزر اشتغل + Anti-AFK
 ]]
 
 local Players = game:GetService("Players")
@@ -16,46 +16,58 @@ end
 local TargetConfig = {
     TargetName = "Northstar Shark",
     AntiAFK = true,
-    AutoFavorite = true,
+    AutoFavorite = false, -- معطّل مؤقتاً لأن التفضيل الفعلي يُدار من السيرفر
+    TrackSessionTotal = false, -- false = العدد الحالي الموجود، true = إجمالي ما تم رصده خلال الجلسة
 }
 
 local State = {
     Running = false,
-    FoundCount = 0,
-    LastRenderedCount = -1,
-    LastRenderedRunning = nil,
+    CurrentCount = 0,
+    SessionCount = 0,
+    LastRenderedText = "",
+    LastRenderedColor = nil,
 }
 
-local function checkTargetItem(item)
-    if not item then return end
+local seenTools = setmetatable({}, { __mode = "k" })
+
+local function inspectItem(item)
+    if not item or not item:IsA("Tool") then
+        return false
+    end
+
     local lowerName = string.lower(item.Name)
     local lowerTarget = string.lower(TargetConfig.TargetName)
+    local matches = string.find(lowerName, lowerTarget, 1, true) ~= nil
 
-    if string.find(lowerName, lowerTarget, 1, true) then
-        State.FoundCount += 1
-        if TargetConfig.AutoFavorite then
-            pcall(function()
-                if item:GetAttribute("Favorited") ~= nil then
-                    item:SetAttribute("Favorited", true)
-                end
-            end)
+    if matches then
+        if not seenTools[item] then
+            seenTools[item] = true
+            State.SessionCount += 1
         end
+        return true
     end
+
+    return false
 end
 
 local function scanContainers()
-    State.FoundCount = 0
+    local activeCount = 0
     local sources = {
         LocalPlayer:FindFirstChild("Backpack"),
         LocalPlayer.Character,
     }
+
     for _, container in ipairs(sources) do
         if container then
             for _, obj in ipairs(container:GetChildren()) do
-                checkTargetItem(obj)
+                if inspectItem(obj) then
+                    activeCount += 1
+                end
             end
         end
     end
+
+    State.CurrentCount = activeCount
 end
 
 -- =========================================================
@@ -112,7 +124,6 @@ StatusLbl.BackgroundTransparency = 1
 StatusLbl.Text = TargetConfig.TargetName .. " (0)"
 StatusLbl.TextColor3 = Color3.fromRGB(148, 163, 184)
 StatusLbl.Font = Enum.Font.Gotham
-TextSize = 11
 StatusLbl.TextSize = 11
 StatusLbl.TextXAlignment = Enum.TextXAlignment.Left
 StatusLbl.Parent = Card
@@ -129,51 +140,75 @@ RunBtn.Parent = Card
 Instance.new("UICorner", RunBtn).CornerRadius = UDim.new(0, 9)
 
 local function refreshStatus()
-    if State.FoundCount == State.LastRenderedCount and State.Running == State.LastRenderedRunning then
+    local countToShow = TargetConfig.TrackSessionTotal and State.SessionCount or State.CurrentCount
+    local nextText = string.format("%s (%d)", TargetConfig.TargetName, countToShow)
+
+    local nextColor
+    if countToShow > 0 then
+        nextColor = Color3.fromRGB(52, 211, 153)
+    elseif State.Running then
+        nextColor = Color3.fromRGB(56, 189, 248)
+    else
+        nextColor = Color3.fromRGB(148, 163, 184)
+    end
+
+    if nextText == State.LastRenderedText and nextColor == State.LastRenderedColor then
         return
     end
-    State.LastRenderedCount = State.FoundCount
-    State.LastRenderedRunning = State.Running
 
-    StatusLbl.Text = string.format("%s (%d)", TargetConfig.TargetName, State.FoundCount)
-    if State.FoundCount > 0 then
-        StatusLbl.TextColor3 = Color3.fromRGB(52, 211, 153)
-    elseif State.Running then
-        StatusLbl.TextColor3 = Color3.fromRGB(56, 189, 248)
-    else
-        StatusLbl.TextColor3 = Color3.fromRGB(148, 163, 184)
-    end
+    State.LastRenderedText = nextText
+    State.LastRenderedColor = nextColor
+    StatusLbl.Text = nextText
+    StatusLbl.TextColor3 = nextColor
 end
 
 LocalPlayer.Idled:Connect(function()
-    if TargetConfig.AntiAFK then
+    if TargetConfig.AntiAFK and State.Running then
         VirtualUser:CaptureController()
         VirtualUser:ClickButton2(Vector2.new())
     end
 end)
 
-local function watchBag(bag)
-    if not bag then return end
-    bag.ChildAdded:Connect(function()
-        scanContainers()
-        refreshStatus()
+local function watchContainer(container)
+    if not container then return end
+    container.ChildAdded:Connect(function()
+        if State.Running then
+            scanContainers()
+            refreshStatus()
+        end
     end)
-    bag.ChildRemoved:Connect(function()
-        scanContainers()
-        refreshStatus()
+    container.ChildRemoved:Connect(function()
+        if State.Running then
+            scanContainers()
+            refreshStatus()
+        end
     end)
 end
 
 task.spawn(function()
     local bag = LocalPlayer:WaitForChild("Backpack", 5)
-    watchBag(bag)
+    watchContainer(bag)
+    if LocalPlayer.Character then
+        watchContainer(LocalPlayer.Character)
+    end
     scanContainers()
     refreshStatus()
 end)
 
 LocalPlayer.ChildAdded:Connect(function(child)
     if child.Name == "Backpack" then
-        watchBag(child)
+        watchContainer(child)
+        if State.Running then
+            scanContainers()
+            refreshStatus()
+        end
+    end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+    task.wait(1)
+    watchContainer(char)
+    if State.Running then
         scanContainers()
         refreshStatus()
     end
@@ -183,7 +218,10 @@ RunBtn.MouseButton1Click:Connect(function()
     State.Running = not State.Running
     RunBtn.Text = State.Running and "إيقاف" or "اشتغل"
     RunBtn.BackgroundColor3 = State.Running and Color3.fromRGB(239, 68, 68) or Color3.fromRGB(16, 185, 129)
-    scanContainers()
+
+    if State.Running then
+        scanContainers()
+    end
     refreshStatus()
 end)
 
@@ -198,8 +236,10 @@ end)
 
 task.spawn(function()
     while true do
-        task.wait(0.25)
-        scanContainers()
-        refreshStatus()
+        task.wait(1.5)
+        if State.Running then
+            scanContainers()
+            refreshStatus()
+        end
     end
 end)
