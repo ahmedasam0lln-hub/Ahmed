@@ -1,11 +1,10 @@
 --[[
-    Ahmed Essam | Single-Quest Runner (Full Version)
-    مهمة واحدة بواجهة "اشتغل" مباشرة • مسار Workshops Past I / Wish Ticket
+    Ahmed Essam | Quest & Anti-AFK Helper (Full Version)
+    أداة مساعدة لمسار Workshops Past I / Wish Ticket • واجهة "اشتغل" + Anti-AFK + تنقل اختياري
 ]]
 
 local Players = game:GetService("Players")
 local VirtualUser = game:GetService("VirtualUser")
-local VirtualInputManager = game:GetService("VirtualInputManager")
 
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
@@ -15,125 +14,34 @@ if PlayerGui:FindFirstChild("AhmedEssam_SingleQuestUI") then
 end
 
 -- =========================================================
--- إعدادات المهمة الحالية
+-- إعدادات المهمة الحالية (Workshops Past I / Wish Ticket)
 -- =========================================================
 local QuestConfig = {
     QuestName = "Workshops Past I (Wish Ticket)",
     ParentQuestline = "Santa's Wishkeeper Questline",
     TargetLocation = nil, -- ضع CFrame.new(x, y, z) إذا أردت التوجه لنقطة محددة
-    AutoFish = true,
-    CastHoldSeconds = 0.62,
+    AutoFish = false, -- المهمة استكشاف وزيارة ورش ولا تحتاج صيداً
     ShakeCooldown = 0.22, -- سرعة أهدى وأكثر أماناً لمحاكاة الضغط البشري
     AntiAFK = true,
     IgnoreWishTicketInCount = true,
+    AutoFavoriteWishTicket = true,
 }
 
 local Runtime = {
     Running = false,
-    IsCasting = false,
-    CastGen = 0,
-    LastCast = 0,
-    LastShakeClick = 0,
-    CaughtCount = 0,
-    LastRenderedCount = -1,
+    TicketsFound = 0,
+    LastRenderedTickets = -1,
     LastRenderedRunning = nil,
-    ReelMouseHeld = false,
     StatusOverride = nil,
 }
 
-local PriorityRods = {
-    "Nates Blade",
-    "Snowman Rod",
-    "Northstar Line",
-    "Krampus-Kutter",
-    "Milk Rod",
-    "Santa's Wishkeeper",
-}
-
-local FallbackKeywords = {
-    "Nates Blade",
-    "Blade",
-    "Rod",
-    "Line",
-    "Kutter",
-    "Wishkeeper",
-}
-
 -- =========================================================
--- دوال الأدوات والحركة
+-- دوال الحركة والحقيبة
 -- =========================================================
 local function getCharacterAndHRP()
     local char = LocalPlayer.Character
     if not char then return nil, nil, nil end
     return char, char:FindFirstChild("HumanoidRootPart"), char:FindFirstChildOfClass("Humanoid")
-end
-
-local function matchesKeyword(name, kw)
-    local lower = string.lower(name)
-    local target = string.lower(kw)
-    return lower == target
-        or string.find(lower, "^" .. target .. "$") ~= nil
-        or string.find(lower, target .. " ", 1, true) ~= nil
-        or string.find(lower, " " .. target, 1, true) ~= nil
-end
-
-local function findTool(namePart)
-    local char = LocalPlayer.Character
-    if char then
-        for _, v in ipairs(char:GetChildren()) do
-            if v:IsA("Tool") and matchesKeyword(v.Name, namePart) then
-                return v, true
-            end
-        end
-    end
-
-    local bag = LocalPlayer:FindFirstChild("Backpack")
-    if bag then
-        for _, v in ipairs(bag:GetChildren()) do
-            if v:IsA("Tool") and matchesKeyword(v.Name, namePart) then
-                return v, false
-            end
-        end
-    end
-
-    return nil, false
-end
-
-local function pickFallback()
-    for _, kw in ipairs(FallbackKeywords) do
-        local t, eq = findTool(kw)
-        if t then
-            return t, eq
-        end
-    end
-    return nil, false
-end
-
-local function equipRod()
-    local char, _, hum = getCharacterAndHRP()
-    if not (char and hum) then return false end
-
-    for _, rName in ipairs(PriorityRods) do
-        local rod, equipped = findTool(rName)
-        if rod then
-            if not equipped then
-                local ok = pcall(function() hum:EquipTool(rod) end)
-                if not ok then return false end
-            end
-            return rod.Parent == char
-        end
-    end
-
-    local fallback, equipped = pickFallback()
-    if fallback then
-        if not equipped then
-            local ok = pcall(function() hum:EquipTool(fallback) end)
-            if not ok then return false end
-        end
-        return fallback.Parent == char
-    end
-
-    return false
 end
 
 local function moveToTargetIfSet()
@@ -148,19 +56,17 @@ local function moveToTargetIfSet()
     end
 end
 
-local function setCenterMouseHold(holdDown)
-    local cam = workspace.CurrentCamera
-    local vp = cam and cam.ViewportSize or Vector2.new(800, 600)
-    local x, y = math.floor(vp.X * 0.5), math.floor(vp.Y * 0.5)
-    pcall(function()
-        VirtualInputManager:SendMouseButtonEvent(x, y, 0, holdDown, game, 1)
-    end)
-end
-
-local function releaseReelHoldIfNeeded()
-    if Runtime.ReelMouseHeld then
-        setCenterMouseHold(false)
-        Runtime.ReelMouseHeld = false
+local function markWishTicketIfPresent(item)
+    if not item or not item:IsA("Tool") then return end
+    if string.find(string.lower(item.Name), "wish ticket", 1, true) then
+        Runtime.TicketsFound += 1
+        if QuestConfig.AutoFavoriteWishTicket then
+            pcall(function()
+                if item:GetAttribute("Favorited") ~= nil then
+                    item:SetAttribute("Favorited", true)
+                end
+            end)
+        end
     end
 end
 
@@ -215,7 +121,7 @@ local StatusLbl = Instance.new("TextLabel")
 StatusLbl.Size = UDim2.new(1, -24, 0, 22)
 StatusLbl.Position = UDim2.new(0, 12, 0, 32)
 StatusLbl.BackgroundTransparency = 1
-StatusLbl.Text = "الحالة: جاهز للتشغيل"
+StatusLbl.Text = "الحالة: جاهز (Workshops Past I)"
 StatusLbl.TextColor3 = Color3.fromRGB(148, 163, 184)
 StatusLbl.Font = Enum.Font.GothamMedium
 StatusLbl.TextSize = 12
@@ -240,112 +146,25 @@ local function refreshStatusLabel()
         return
     end
 
-    if Runtime.CaughtCount == Runtime.LastRenderedCount and Runtime.Running == Runtime.LastRenderedRunning then
+    if Runtime.TicketsFound == Runtime.LastRenderedTickets and Runtime.Running == Runtime.LastRenderedRunning then
         return
     end
 
-    Runtime.LastRenderedCount = Runtime.CaughtCount
+    Runtime.LastRenderedTickets = Runtime.TicketsFound
     Runtime.LastRenderedRunning = Runtime.Running
 
     if Runtime.Running then
-        StatusLbl.Text = string.format("الحالة: قيد التشغيل (%d سمكة)", Runtime.CaughtCount)
-        StatusLbl.TextColor3 = Color3.fromRGB(52, 211, 153)
+        if Runtime.TicketsFound > 0 then
+            StatusLbl.Text = string.format("الحالة: نشط • Wish Ticket (%d)", Runtime.TicketsFound)
+            StatusLbl.TextColor3 = Color3.fromRGB(52, 211, 153)
+        else
+            StatusLbl.Text = "الحالة: نشط • زر الورش بالـ Snowglobe"
+            StatusLbl.TextColor3 = Color3.fromRGB(52, 211, 153)
+        end
     else
-        StatusLbl.Text = string.format("الحالة: متوقف (%d سمكة)", Runtime.CaughtCount)
+        StatusLbl.Text = "الحالة: متوقف • جاهز للتشغيل"
         StatusLbl.TextColor3 = Color3.fromRGB(148, 163, 184)
     end
-end
-
-local function setWarningStatus(msg)
-    Runtime.StatusOverride = {
-        text = msg,
-        color = Color3.fromRGB(251, 191, 36),
-    }
-    refreshStatusLabel()
-end
-
-local function clearWarningStatus()
-    if Runtime.StatusOverride then
-        Runtime.StatusOverride = nil
-        Runtime.LastRenderedCount = -1
-        refreshStatusLabel()
-    end
-end
-
--- =========================================================
--- منطق الرمي والهز والسحب
--- =========================================================
-local function castRod()
-    if Runtime.IsCasting then return end
-    if PlayerGui:FindFirstChild("shakeui")
-        or PlayerGui:FindFirstChild("reel")
-        or PlayerGui:FindFirstChild("FishingGui") then
-        return
-    end
-    if tick() - Runtime.LastCast < 1.8 then return end
-    if not LocalPlayer.Character then return end
-
-    if not equipRod() then
-        setWarningStatus("⚠️ لا توجد عصا صيد في الباكباك")
-        return
-    end
-
-    clearWarningStatus()
-    Runtime.IsCasting = true
-    Runtime.LastCast = tick()
-    local myGen = Runtime.CastGen
-
-    task.spawn(function()
-        setCenterMouseHold(true)
-        task.wait(QuestConfig.CastHoldSeconds)
-        setCenterMouseHold(false)
-
-        if myGen ~= Runtime.CastGen then
-            return
-        end
-
-        task.wait(0.35)
-        if myGen == Runtime.CastGen then
-            Runtime.IsCasting = false
-        end
-    end)
-end
-
-local function handleShake(shakeUI)
-    if PlayerGui:FindFirstChild("reel") or PlayerGui:FindFirstChild("FishingGui") then return end
-    if tick() - Runtime.LastShakeClick < QuestConfig.ShakeCooldown then return end
-
-    local safezone = shakeUI:FindFirstChild("safezone")
-    local button = safezone and safezone:FindFirstChild("button")
-    if not button or not button:IsA("ImageButton") then return end
-
-    Runtime.LastShakeClick = tick()
-    local bpos = button.AbsolutePosition + (button.AbsoluteSize * 0.5)
-
-    pcall(function()
-        VirtualInputManager:SendMouseButtonEvent(bpos.X, bpos.Y, 0, true, game, 1)
-    end)
-    task.wait(0.06)
-    pcall(function()
-        VirtualInputManager:SendMouseButtonEvent(bpos.X, bpos.Y, 0, false, game, 1)
-    end)
-end
-
-local function handleReel(reelUI)
-    local bar = reelUI:FindFirstChild("bar")
-    local playerBar = bar and bar:FindFirstChild("playerbar")
-    local fishBar = bar and bar:FindFirstChild("fish")
-    if not (playerBar and fishBar) then return end
-
-    if not Runtime.ReelMouseHeld then
-        setCenterMouseHold(true)
-        Runtime.ReelMouseHeld = true
-    end
-
-    local target = fishBar.Position.X.Scale
-    local cur = playerBar.Position.X.Scale
-    local newX = cur + (target - cur) * 0.35
-    playerBar.Position = UDim2.new(newX, 0, playerBar.Position.Y.Scale, 0)
 end
 
 -- =========================================================
@@ -360,13 +179,13 @@ end)
 
 local function watchBackpack(bag)
     if not bag then return end
+    for _, existing in ipairs(bag:GetChildren()) do
+        markWishTicketIfPresent(existing)
+    end
     bag.ChildAdded:Connect(function(item)
-        if Runtime.Running and item:IsA("Tool") then
-            if QuestConfig.IgnoreWishTicketInCount and string.find(string.lower(item.Name), "wish ticket", 1, true) then
-                return
-            end
-            Runtime.CaughtCount += 1
-            clearWarningStatus()
+        if item:IsA("Tool") then
+            markWishTicketIfPresent(item)
+            refreshStatusLabel()
         end
     end)
 end
@@ -387,19 +206,13 @@ end)
 -- =========================================================
 RunBtn.MouseButton1Click:Connect(function()
     Runtime.Running = not Runtime.Running
-    Runtime.CastGen += 1
-    clearWarningStatus()
 
     if Runtime.Running then
-        Runtime.LastCast = 0
         RunBtn.Text = "إيقاف"
         RunBtn.BackgroundColor3 = Color3.fromRGB(239, 68, 68)
         refreshStatusLabel()
         moveToTargetIfSet()
     else
-        releaseReelHoldIfNeeded()
-        setCenterMouseHold(false)
-        Runtime.IsCasting = false
         RunBtn.Text = "اشتغل"
         RunBtn.BackgroundColor3 = Color3.fromRGB(16, 185, 129)
         refreshStatusLabel()
@@ -417,36 +230,10 @@ end)
 
 task.spawn(function()
     while true do
-        task.wait(0.05)
-
-        if not Runtime.Running then
-            releaseReelHoldIfNeeded()
-            refreshStatusLabel()
-            continue
+        task.wait(0.22)
+        if Runtime.Running then
+            moveToTargetIfSet()
         end
-
-        moveToTargetIfSet()
-
-        if not QuestConfig.AutoFish then
-            releaseReelHoldIfNeeded()
-            refreshStatusLabel()
-            continue
-        end
-
-        local shakeUI = PlayerGui:FindFirstChild("shakeui")
-        local reelUI = PlayerGui:FindFirstChild("reel") or PlayerGui:FindFirstChild("FishingGui")
-
-        if reelUI then
-            handleReel(reelUI)
-        else
-            releaseReelHoldIfNeeded()
-            if shakeUI then
-                handleShake(shakeUI)
-            else
-                castRod()
-            end
-        end
-
         refreshStatusLabel()
     end
 end)
