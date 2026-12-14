@@ -1,245 +1,182 @@
---[[
-    Ahmed Essam | Simple Quest Direction UI
-    توجيه مباشر على الشاشة: تروح فين، تعمل إيه، وخط اتجاه واضح + Anti-AFK
-]]
-
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local VirtualUser = game:GetService("VirtualUser")
+local Camera = workspace.CurrentCamera
+local player = Players.LocalPlayer
 
-local LocalPlayer = Players.LocalPlayer
-local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
-
-if PlayerGui:FindFirstChild("AhmedEssam_SingleQuestUI") then
-    PlayerGui.AhmedEssam_SingleQuestUI:Destroy()
+-- تنظيف أي نسخة سابقة قبل إعادة التشغيل
+if getgenv and getgenv().TargetFishCleanup then
+	pcall(getgenv().TargetFishCleanup)
 end
 
--- =========================================================
--- خطوات المهمة (مباشرة وواضحة)
--- =========================================================
-local Steps = {
-    {
-        goTo = "روح: مكتب سانتا جوه مصنع الكريسماس (North Pole)",
-        doWhat = "اعمل: خلّص مهمة Serpent واختار I caught the Hollyfrost Serpent وخد Santa's Wishkeeper و Snowglobe",
-        pos = Vector3.new(17321, 152, -14843),
-    },
-    {
-        goTo = "روح: Northstar Castle (تحت الجسر بعد الشجرة)",
-        doWhat = "اعمل: افتح Snowglobe -> Northstar Castle -> عدّي الشجرة الكبيرة -> يمين تحت الجسر وادخل الورشة (هتاخد Rudolph)",
-        pos = nil, -- مفيش إحداثي منشور في Fischmas 3 حالياً
-    },
-    {
-        goTo = "روح: Winter Village (آخر الطريق الرئيسي جنب الشجرة)",
-        doWhat = "اعمل: افتح Snowglobe -> Winter Village -> امشي لآخر الطريق جنب الشجرة وادخل الورشة (هتاخد Wish Ticket)",
-        pos = nil, -- مفيش إحداثي منشور في Fischmas 3 حالياً
-    },
-    {
-        goTo = "روح: شنطتك الآن (مش محتاج ترجع لسانتا)",
-        doWhat = "اعمل: اعمل Favorite لتذكرة Wish Ticket فوراً عشان متضيعش منك",
-        pos = nil,
-    },
+for _, d in ipairs(workspace:GetDescendants()) do
+	if d:IsA("Highlight") and d.Name == "TargetFishHighlight" then
+		d:Destroy()
+	end
+end
+
+local TARGET_NAMES = {
+	["oarfishnaments"] = true,
+	["oarfishnament"] = true,
 }
 
-local State = {
-    Running = false,
-    StepIndex = 1,
-    HasTicket = false,
-}
+local gui = Instance.new("ScreenGui")
+gui.Name = "TargetFishGui"
+gui.ResetOnSpawn = false
+gui.Parent = player:WaitForChild("PlayerGui")
 
--- =========================================================
--- فحص الشنطة (Wish Ticket) و Anti-AFK
--- =========================================================
-local function checkTicket()
-    local found = false
-    for _, container in ipairs({ LocalPlayer:FindFirstChild("Backpack"), LocalPlayer.Character }) do
-        if container then
-            for _, item in ipairs(container:GetChildren()) do
-                if item:IsA("Tool") and string.find(string.lower(item.Name), "wish ticket", 1, true) then
-                    found = true
-                    pcall(function()
-                        if item:GetAttribute("Favorited") ~= nil then
-                            item:SetAttribute("Favorited", true)
-                        end
-                    end)
-                end
-            end
-        end
-    end
-    State.HasTicket = found
-    if found and State.StepIndex < 4 then
-        State.StepIndex = 4
-    end
+local statusLabel = Instance.new("TextLabel")
+statusLabel.Size = UDim2.new(0, 360, 0, 52)
+statusLabel.Position = UDim2.new(0.5, -180, 0.08, 0)
+statusLabel.BackgroundColor3 = Color3.fromRGB(15, 20, 30)
+statusLabel.BackgroundTransparency = 0.15
+statusLabel.TextColor3 = Color3.fromRGB(255, 230, 80)
+statusLabel.TextScaled = true
+statusLabel.Font = Enum.Font.GothamBold
+statusLabel.Text = "يبحث عن Oarfishnament..."
+statusLabel.Parent = gui
+
+local line = Drawing.new("Line")
+line.Visible = false
+line.Color = Color3.fromRGB(0, 255, 170)
+line.Thickness = 2.5
+line.Transparency = 1
+
+local tagText = Drawing.new("Text")
+tagText.Visible = false
+tagText.Color = Color3.fromRGB(255, 255, 0)
+tagText.Size = 18
+tagText.Center = true
+tagText.Outline = true
+tagText.OutlineColor = Color3.fromRGB(0, 0, 0)
+
+local currentTarget = nil
+local currentHighlight = nil
+
+local function getDisplayName(obj)
+	if not obj then return "Oarfishnament" end
+	if obj.Name and TARGET_NAMES[string.lower(obj.Name)] then
+		return obj.Name
+	end
+	local attr = obj:GetAttribute("FishName") or obj:GetAttribute("Name")
+	if type(attr) == "string" and attr ~= "" then
+		return attr
+	end
+	return obj.Name
 end
 
-LocalPlayer.Idled:Connect(function()
-    VirtualUser:CaptureController()
-    VirtualUser:ClickButton2(Vector2.new())
-end)
-
--- =========================================================
--- الواجهة والخط على الشاشة
--- =========================================================
-local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "AhmedEssam_SingleQuestUI"
-ScreenGui.ResetOnSpawn = false
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-ScreenGui.Parent = PlayerGui
-
-local ArrowLine = Instance.new("Frame")
-ArrowLine.AnchorPoint = Vector2.new(0, 0.5)
-ArrowLine.BackgroundColor3 = Color3.fromRGB(56, 189, 248)
-ArrowLine.BorderSizePixel = 0
-ArrowLine.Visible = false
-ArrowLine.ZIndex = 2
-ArrowLine.Parent = ScreenGui
-
-local Card = Instance.new("Frame")
-Card.Size = UDim2.new(0, 330, 0, 175)
-Card.Position = UDim2.new(0.5, -165, 0.14, 0)
-Card.BackgroundColor3 = Color3.fromRGB(15, 19, 28)
-Card.BorderSizePixel = 0
-Card.Active = true
-Card.Draggable = true
-Card.ZIndex = 5
-Card.Parent = ScreenGui
-Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 14)
-
-local TitleLbl = Instance.new("TextLabel")
-TitleLbl.Size = UDim2.new(1, -24, 0, 22)
-TitleLbl.Position = UDim2.new(0, 12, 0, 8)
-TitleLbl.BackgroundTransparency = 1
-TitleLbl.TextColor3 = Color3.fromRGB(248, 250, 252)
-TitleLbl.Font = Enum.Font.GothamBold
-TitleLbl.TextSize = 13
-TitleLbl.TextXAlignment = Enum.TextXAlignment.Right
-TitleLbl.ZIndex = 6
-TitleLbl.Parent = Card
-
-local GoToLbl = Instance.new("TextLabel")
-GoToLbl.Size = UDim2.new(1, -24, 0, 34)
-GoToLbl.Position = UDim2.new(0, 12, 0, 32)
-GoToLbl.BackgroundTransparency = 1
-GoToLbl.TextWrapped = true
-GoToLbl.TextColor3 = Color3.fromRGB(52, 211, 153)
-GoToLbl.Font = Enum.Font.GothamBold
-GoToLbl.TextSize = 12
-GoToLbl.TextXAlignment = Enum.TextXAlignment.Right
-GoToLbl.ZIndex = 6
-GoToLbl.Parent = Card
-
-local DoWhatLbl = Instance.new("TextLabel")
-DoWhatLbl.Size = UDim2.new(1, -24, 0, 46)
-DoWhatLbl.Position = UDim2.new(0, 12, 0, 68)
-DoWhatLbl.BackgroundTransparency = 1
-DoWhatLbl.TextWrapped = true
-DoWhatLbl.TextColor3 = Color3.fromRGB(226, 232, 240)
-DoWhatLbl.Font = Enum.Font.GothamMedium
-DoWhatLbl.TextSize = 11
-DoWhatLbl.TextXAlignment = Enum.TextXAlignment.Right
-DoWhatLbl.ZIndex = 6
-DoWhatLbl.Parent = Card
-
-local ToggleBtn = Instance.new("TextButton")
-ToggleBtn.Size = UDim2.new(0.48, -14, 0, 40)
-ToggleBtn.Position = UDim2.new(0, 12, 0, 122)
-ToggleBtn.BackgroundColor3 = Color3.fromRGB(16, 185, 129)
-ToggleBtn.Text = "اشتغل"
-ToggleBtn.TextColor3 = Color3.new(1, 1, 1)
-ToggleBtn.Font = Enum.Font.GothamBlack
-ToggleBtn.TextSize = 14
-ToggleBtn.ZIndex = 6
-ToggleBtn.Parent = Card
-Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 10)
-
-local NextBtn = Instance.new("TextButton")
-NextBtn.Size = UDim2.new(0.48, -14, 0, 40)
-NextBtn.Position = UDim2.new(0.52, 2, 0, 122)
-NextBtn.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
-NextBtn.Text = "الخطوة اللي بعدها"
-NextBtn.TextColor3 = Color3.fromRGB(226, 232, 240)
-NextBtn.Font = Enum.Font.GothamBold
-NextBtn.TextSize = 12
-NextBtn.ZIndex = 6
-NextBtn.Parent = Card
-Instance.new("UICorner", NextBtn).CornerRadius = UDim.new(0, 10)
-
-local function refreshUI()
-    local s = Steps[State.StepIndex] or Steps[1]
-    local ticketTxt = State.HasTicket and " | Wish Ticket معاك ✅" or ""
-    TitleLbl.Text = string.format("خطوة %d من %d%s", State.StepIndex, #Steps, ticketTxt)
-    GoToLbl.Text = s.goTo
-    if s.pos then
-        DoWhatLbl.Text = s.doWhat .. " (الخط مرسوم على الشاشة)"
-    else
-        DoWhatLbl.Text = s.doWhat .. " (مفيش إحداثيات للورشة دي حالياً)"
-    end
+local function isTargetFish(obj)
+	if not obj then return false end
+	if obj.Name and TARGET_NAMES[string.lower(obj.Name)] then
+		return true
+	end
+	local attrName = obj:GetAttribute("FishName") or obj:GetAttribute("Name")
+	if type(attrName) == "string" and TARGET_NAMES[string.lower(attrName)] then
+		return true
+	end
+	return false
 end
 
-local function updateLine()
-    local s = Steps[State.StepIndex]
-    if not (State.Running and s and s.pos) then
-        ArrowLine.Visible = false
-        return
-    end
-
-    local cam = workspace.CurrentCamera
-    local char = LocalPlayer.Character
-    local hrp = char and char:FindFirstChild("HumanoidRootPart")
-    if not (cam and hrp) then
-        ArrowLine.Visible = false
-        return
-    end
-
-    local vp = cam.ViewportSize
-    local origin = Vector2.new(vp.X * 0.5, vp.Y * 0.72)
-    local screenPt, inFront = cam:WorldToViewportPoint(s.pos)
-    local targetPt = Vector2.new(screenPt.X, screenPt.Y)
-
-    if not inFront then
-        local dirFromCenter = (targetPt - Vector2.new(vp.X * 0.5, vp.Y * 0.5))
-        if dirFromCenter.Magnitude < 1 then
-            dirFromCenter = Vector2.new(0, 1)
-        end
-        targetPt = origin - dirFromCenter.Unit * 140
-    end
-
-    local diff = targetPt - origin
-    if diff.Magnitude < 10 then
-        ArrowLine.Visible = false
-        return
-    end
-
-    ArrowLine.Size = UDim2.new(0, diff.Magnitude, 0, 3)
-    ArrowLine.Position = UDim2.new(0, origin.X, 0, origin.Y)
-    ArrowLine.Rotation = math.deg(math.atan2(diff.Y, diff.X))
-    ArrowLine.Visible = true
+local function getTargetPart(obj)
+	if not obj or not obj.Parent then return nil end
+	if obj:IsA("BasePart") then return obj end
+	return obj:FindFirstChildWhichIsA("BasePart", true)
 end
 
-ToggleBtn.MouseButton1Click:Connect(function()
-    State.Running = not State.Running
-    ToggleBtn.Text = State.Running and "إيقاف" or "اشتغل"
-    ToggleBtn.BackgroundColor3 = State.Running and Color3.fromRGB(239, 68, 68) or Color3.fromRGB(16, 185, 129)
-    if not State.Running then
-        ArrowLine.Visible = false
-    end
-end)
+local function clearTargetVisuals()
+	if currentHighlight then
+		currentHighlight:Destroy()
+		currentHighlight = nil
+	end
+	line.Visible = false
+	tagText.Visible = false
+end
 
-NextBtn.MouseButton1Click:Connect(function()
-    State.StepIndex = (State.StepIndex % #Steps) + 1
-    refreshUI()
-end)
+local function attachTarget(obj)
+	clearTargetVisuals()
+	currentTarget = obj
+	if not obj or not obj.Parent then return end
 
-RunService.RenderStepped:Connect(function()
-    updateLine()
-end)
+	local hl = Instance.new("Highlight")
+	hl.Name = "TargetFishHighlight"
+	hl.FillColor = Color3.fromRGB(0, 255, 170)
+	hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+	hl.FillTransparency = 0.35
+	hl.OutlineTransparency = 0
+	hl.Parent = obj
+	currentHighlight = hl
 
+	statusLabel.Text = "تم العثور على: " .. getDisplayName(obj)
+end
+
+local function tryRegister(obj)
+	if currentTarget and currentTarget.Parent then return end
+	if isTargetFish(obj) and getTargetPart(obj) then
+		attachTarget(obj)
+	end
+end
+
+-- فحص أولي للموجود مسبقاً
 task.spawn(function()
-    while true do
-        task.wait(0.3)
-        checkTicket()
-        refreshUI()
-    end
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if isTargetFish(d) and getTargetPart(d) then
+			tryRegister(d)
+			break
+		end
+	end
 end)
 
-checkTicket()
-refreshUI()
+-- مراقبة إضافة كائنات جديدة لحظياً
+local addedConn = workspace.DescendantAdded:Connect(function(d)
+	task.defer(function()
+		tryRegister(d)
+	end)
+end)
+
+-- مراقبة إزالة السمكة المستهدفة
+local removingConn = workspace.DescendantRemoving:Connect(function(d)
+	if d == currentTarget then
+		currentTarget = nil
+		clearTargetVisuals()
+		statusLabel.Text = "السمكة اختفت..."
+	end
+end)
+
+-- تحديث الخط والاسم في كل فريم مع التحقق من أن الهدف أمام الكاميرا
+local renderConn = RunService.RenderStepped:Connect(function()
+	if not currentTarget or not currentTarget.Parent then
+		line.Visible = false
+		tagText.Visible = false
+		return
+	end
+
+	local part = getTargetPart(currentTarget)
+	if not part then
+		line.Visible = false
+		tagText.Visible = false
+		return
+	end
+
+	local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+	if onScreen and screenPos.Z > 0 then
+		line.From = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+		line.To = Vector2.new(screenPos.X, screenPos.Y)
+		line.Visible = true
+
+		tagText.Text = getDisplayName(currentTarget)
+		tagText.Position = Vector2.new(screenPos.X, screenPos.Y - 22)
+		tagText.Visible = true
+	else
+		line.Visible = false
+		tagText.Visible = false
+	end
+end)
+
+if getgenv then
+	getgenv().TargetFishCleanup = function()
+		if addedConn then addedConn:Disconnect() end
+		if removingConn then removingConn:Disconnect() end
+		if renderConn then renderConn:Disconnect() end
+		clearTargetVisuals()
+		if gui then gui:Destroy() end
+	end
+end
