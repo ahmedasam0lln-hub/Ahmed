@@ -1,102 +1,74 @@
 --[[
-    Ahmed Essam | Northstar Shark Tracker & Anti-AFK (Cleaned)
-    مراقبة Northstar Shark بخط رفيع وخفيف + تحكم حقيقي بزر اشتغل + Anti-AFK
+    Ahmed Essam | Northstar Shark Tracker (Final)
+    - مراقبة عبر DescendantAdded و DescendantRemoving بدون polling ثقيل
+    - تتبع حقيقي للعناصر المرصودة + ربط آمن لـ Backpack المتأخر + Anti-AFK
 ]]
 
 local Players = game:GetService("Players")
 local VirtualUser = game:GetService("VirtualUser")
-
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-if PlayerGui:FindFirstChild("AhmedEssam_SingleQuestUI") then
-    PlayerGui.AhmedEssam_SingleQuestUI:Destroy()
+local GUI_NAME = "AhmedEssam_SingleQuestUI"
+if PlayerGui:FindFirstChild(GUI_NAME) then
+    PlayerGui[GUI_NAME]:Destroy()
 end
 
 local TargetConfig = {
     TargetName = "Northstar Shark",
     AntiAFK = true,
-    AutoFavorite = false, -- معطّل مؤقتاً لأن التفضيل الفعلي يُدار من السيرفر
-    TrackSessionTotal = false, -- false = العدد الحالي الموجود، true = إجمالي ما تم رصده خلال الجلسة
+    IncludeWorkspace = true,
 }
 
 local State = {
-    Running = false,
-    CurrentCount = 0,
-    SessionCount = 0,
+    Running = true,
+    DetectedCount = 0,
     LastRenderedText = "",
-    LastRenderedColor = nil,
 }
 
-local seenTools = setmetatable({}, { __mode = "k" })
+local activeTargets = setmetatable({}, { __mode = "k" })
+local hookedContainers = setmetatable({}, { __mode = "k" })
 
-local function inspectItem(item)
-    if not item or not item:IsA("Tool") then
-        return false
-    end
-
-    local lowerName = string.lower(item.Name)
-    local lowerTarget = string.lower(TargetConfig.TargetName)
-    local matches = string.find(lowerName, lowerTarget, 1, true) ~= nil
-
-    if matches then
-        if not seenTools[item] then
-            seenTools[item] = true
-            State.SessionCount += 1
-        end
-        return true
-    end
-
-    return false
+local function normalize(s)
+    return string.lower(tostring(s)):gsub("[%s_%-]", "")
 end
 
-local function scanContainers()
-    local activeCount = 0
-    local sources = {
-        LocalPlayer:FindFirstChild("Backpack"),
-        LocalPlayer.Character,
-    }
-
-    for _, container in ipairs(sources) do
-        if container then
-            for _, obj in ipairs(container:GetChildren()) do
-                if inspectItem(obj) then
-                    activeCount += 1
-                end
-            end
-        end
-    end
-
-    State.CurrentCount = activeCount
+local function matchesTarget(obj)
+    if not obj then return false end
+    local ok, nameStr = pcall(function() return tostring(obj.Name) end)
+    if not ok or not nameStr or nameStr == "" then return false end
+    return string.find(normalize(nameStr), normalize(TargetConfig.TargetName), 1, true) ~= nil
 end
 
--- =========================================================
--- واجهة صغيرة بخط رفيع لـ Northstar Shark + Anti-AFK
--- =========================================================
+local function getLocationLabel(obj)
+    if not obj or not obj.Parent then return "غير معروف" end
+    if obj:IsDescendantOf(workspace) then return "العالم" end
+    local bag = LocalPlayer:FindFirstChild("Backpack")
+    if bag and obj:IsDescendantOf(bag) then return "المخزون" end
+    if LocalPlayer.Character and obj:IsDescendantOf(LocalPlayer.Character) then return "متسليحة" end
+    if obj:IsDescendantOf(PlayerGui) then return "واجهة" end
+    return "غير معروف"
+end
+
+-- ============ الواجهة ============
 local ScreenGui = Instance.new("ScreenGui")
-ScreenGui.Name = "AhmedEssam_SingleQuestUI"
+ScreenGui.Name = GUI_NAME
 ScreenGui.ResetOnSpawn = false
-ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 ScreenGui.Parent = PlayerGui
 
 local Card = Instance.new("Frame")
-Card.Size = UDim2.new(0, 236, 0, 108)
-Card.Position = UDim2.new(0.5, -118, 0.20, 0)
+Card.Size = UDim2.new(0, 250, 0, 108)
+Card.Position = UDim2.new(0.5, -125, 0.20, 0)
 Card.BackgroundColor3 = Color3.fromRGB(15, 19, 28)
 Card.BorderSizePixel = 0
 Card.Active = true
 Card.Draggable = true
 Card.Parent = ScreenGui
 Instance.new("UICorner", Card).CornerRadius = UDim.new(0, 12)
-
-local Stroke = Instance.new("UIStroke")
-Stroke.Color = Color3.fromRGB(56, 189, 248)
-Stroke.Thickness = 1
-Stroke.Transparency = 0.3
-Stroke.Parent = Card
+Instance.new("UIStroke", Card).Color = Color3.fromRGB(56, 189, 248)
 
 local Header = Instance.new("TextLabel")
-Header.Size = UDim2.new(1, -38, 0, 20)
+Header.Size = UDim2.new(1, -20, 0, 20)
 Header.Position = UDim2.new(0, 10, 0, 6)
 Header.BackgroundTransparency = 1
 Header.Text = TargetConfig.TargetName
@@ -106,61 +78,115 @@ Header.TextSize = 11
 Header.TextXAlignment = Enum.TextXAlignment.Left
 Header.Parent = Card
 
-local MinBtn = Instance.new("TextButton")
-MinBtn.Size = UDim2.new(0, 22, 0, 20)
-MinBtn.Position = UDim2.new(1, -28, 0, 6)
-MinBtn.BackgroundColor3 = Color3.fromRGB(30, 41, 59)
-MinBtn.Text = "-"
-MinBtn.TextColor3 = Color3.fromRGB(226, 232, 240)
-MinBtn.Font = Enum.Font.Gotham
-MinBtn.TextSize = 12
-MinBtn.Parent = Card
-Instance.new("UICorner", MinBtn).CornerRadius = UDim.new(0, 6)
-
 local StatusLbl = Instance.new("TextLabel")
-StatusLbl.Size = UDim2.new(1, -20, 0, 20)
-StatusLbl.Position = UDim2.new(0, 10, 0, 28)
+StatusLbl.Size = UDim2.new(1, -20, 0, 38)
+StatusLbl.Position = UDim2.new(0, 10, 0, 26)
 StatusLbl.BackgroundTransparency = 1
 StatusLbl.Text = TargetConfig.TargetName .. " (0)"
 StatusLbl.TextColor3 = Color3.fromRGB(148, 163, 184)
 StatusLbl.Font = Enum.Font.Gotham
 StatusLbl.TextSize = 11
 StatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+StatusLbl.TextWrapped = true
 StatusLbl.Parent = Card
 
 local RunBtn = Instance.new("TextButton")
-RunBtn.Size = UDim2.new(1, -20, 0, 42)
-RunBtn.Position = UDim2.new(0, 10, 0, 54)
-RunBtn.BackgroundColor3 = Color3.fromRGB(16, 185, 129)
-RunBtn.Text = "اشتغل"
+RunBtn.Size = UDim2.new(1, -20, 0, 30)
+RunBtn.Position = UDim2.new(0, 10, 0, 70)
+RunBtn.BackgroundColor3 = Color3.fromRGB(239, 68, 68)
+RunBtn.Text = "إيقاف"
 RunBtn.TextColor3 = Color3.new(1, 1, 1)
 RunBtn.Font = Enum.Font.GothamBold
-RunBtn.TextSize = 14
+RunBtn.TextSize = 13
 RunBtn.Parent = Card
-Instance.new("UICorner", RunBtn).CornerRadius = UDim.new(0, 9)
+Instance.new("UICorner", RunBtn).CornerRadius = UDim.new(0, 8)
 
-local function refreshStatus()
-    local countToShow = TargetConfig.TrackSessionTotal and State.SessionCount or State.CurrentCount
-    local nextText = string.format("%s (%d)", TargetConfig.TargetName, countToShow)
-
-    local nextColor
-    if countToShow > 0 then
-        nextColor = Color3.fromRGB(52, 211, 153)
-    elseif State.Running then
-        nextColor = Color3.fromRGB(56, 189, 248)
-    else
-        nextColor = Color3.fromRGB(148, 163, 184)
+local function recountActive()
+    local total = 0
+    for obj in pairs(activeTargets) do
+        if typeof(obj) == "Instance" and obj.Parent ~= nil then
+            total += 1
+        else
+            activeTargets[obj] = nil
+        end
     end
-
-    if nextText == State.LastRenderedText and nextColor == State.LastRenderedColor then
-        return
-    end
-
-    State.LastRenderedText = nextText
-    State.LastRenderedColor = nextColor
-    StatusLbl.Text = nextText
-    StatusLbl.TextColor3 = nextColor
+    State.DetectedCount = total
+    return total
 end
+
+local function updateStatusLabel(extraNote)
+    local total = recountActive()
+    local base = string.format("%s (%d)", TargetConfig.TargetName, total)
+    local nextText = extraNote and (base .. "\n" .. extraNote) or base
+    if nextText == State.LastRenderedText then return end
+    State.LastRenderedText = nextText
+    StatusLbl.Text = nextText
+    StatusLbl.TextColor3 = total > 0 and Color3.fromRGB(52, 211, 153) or Color3.fromRGB(56, 189, 248)
+end
+
+local function handleAddedObject(obj)
+    if not State.Running then return end
+    if matchesTarget(obj) and not activeTargets[obj] then
+        activeTargets[obj] = true
+        local loc = getLocationLabel(obj)
+        print(string.format("[AhmedEssam] ✅ %s | %s | %s", tostring(obj.Name), obj.ClassName, loc))
+        updateStatusLabel("تم الرصد: " .. loc)
+    end
+end
+
+local function handleRemovedObject(obj)
+    if activeTargets[obj] then
+        activeTargets[obj] = nil
+        updateStatusLabel(State.Running and "مراقبة نشطة" or "متوقف")
+    end
+end
+
+local function scanAndHookContainer(container)
+    if not container or hookedContainers[container] then return end
+    hookedContainers[container] = true
+
+    pcall(function()
+        for _, d in ipairs(container:GetDescendants()) do
+            if matchesTarget(d) and not activeTargets[d] then
+                activeTargets[d] = true
+                print(string.format("[AhmedEssam] ✅ %s | %s | %s", tostring(d.Name), d.ClassName, getLocationLabel(d)))
+            end
+        end
+    end)
+
+    container.DescendantAdded:Connect(handleAddedObject)
+    container.DescendantRemoving:Connect(handleRemovedObject)
+end
+
+task.spawn(function()
+    if TargetConfig.IncludeWorkspace then
+        scanAndHookContainer(workspace)
+    end
+
+    local bag = LocalPlayer:FindFirstChild("Backpack") or LocalPlayer:WaitForChild("Backpack", 10)
+    if bag then
+        scanAndHookContainer(bag)
+    end
+
+    if LocalPlayer.Character then
+        scanAndHookContainer(LocalPlayer.Character)
+    end
+
+    updateStatusLabel(recountActive() > 0 and "مرصود حالياً" or "مراقبة نشطة")
+end)
+
+LocalPlayer.ChildAdded:Connect(function(child)
+    if child.Name == "Backpack" then
+        scanAndHookContainer(child)
+        updateStatusLabel()
+    end
+end)
+
+LocalPlayer.CharacterAdded:Connect(function(char)
+    task.wait(0.5)
+    scanAndHookContainer(char)
+    updateStatusLabel()
+end)
 
 LocalPlayer.Idled:Connect(function()
     if TargetConfig.AntiAFK and State.Running then
@@ -169,77 +195,9 @@ LocalPlayer.Idled:Connect(function()
     end
 end)
 
-local function watchContainer(container)
-    if not container then return end
-    container.ChildAdded:Connect(function()
-        if State.Running then
-            scanContainers()
-            refreshStatus()
-        end
-    end)
-    container.ChildRemoved:Connect(function()
-        if State.Running then
-            scanContainers()
-            refreshStatus()
-        end
-    end)
-end
-
-task.spawn(function()
-    local bag = LocalPlayer:WaitForChild("Backpack", 5)
-    watchContainer(bag)
-    if LocalPlayer.Character then
-        watchContainer(LocalPlayer.Character)
-    end
-    scanContainers()
-    refreshStatus()
-end)
-
-LocalPlayer.ChildAdded:Connect(function(child)
-    if child.Name == "Backpack" then
-        watchContainer(child)
-        if State.Running then
-            scanContainers()
-            refreshStatus()
-        end
-    end
-end)
-
-LocalPlayer.CharacterAdded:Connect(function(char)
-    task.wait(1)
-    watchContainer(char)
-    if State.Running then
-        scanContainers()
-        refreshStatus()
-    end
-end)
-
 RunBtn.MouseButton1Click:Connect(function()
     State.Running = not State.Running
     RunBtn.Text = State.Running and "إيقاف" or "اشتغل"
     RunBtn.BackgroundColor3 = State.Running and Color3.fromRGB(239, 68, 68) or Color3.fromRGB(16, 185, 129)
-
-    if State.Running then
-        scanContainers()
-    end
-    refreshStatus()
-end)
-
-local isMin = false
-MinBtn.MouseButton1Click:Connect(function()
-    isMin = not isMin
-    StatusLbl.Visible = not isMin
-    RunBtn.Visible = not isMin
-    Card.Size = isMin and UDim2.new(0, 236, 0, 32) or UDim2.new(0, 236, 0, 108)
-    MinBtn.Text = isMin and "+" or "-"
-end)
-
-task.spawn(function()
-    while true do
-        task.wait(1.5)
-        if State.Running then
-            scanContainers()
-            refreshStatus()
-        end
-    end
+    updateStatusLabel(State.Running and "مراقبة نشطة" or "متوقف")
 end)
