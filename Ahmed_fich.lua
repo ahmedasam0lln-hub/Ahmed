@@ -1,178 +1,107 @@
 --[[
-    Ahmed Essam | Northstar Relic Locator
-    - يبحث عن Northstar Relic بمرونة (Name / StringValue / Attributes)
-    - يحدد مكانها بدقة (المخزون / متسليحة / العالم + المسافة)
-    - يضيف Highlight + خط توجيه + اسم عائم إذا كانت ظاهرة في العالم
+    Ahmed Essam | Above the Clouds Rings Script (Fisch)
+    - انتقال لبداية القمة (628, 327, -2051) أو الوصول للسحابة (1450, 2600, -1725)
+    - تتبع ومرور متتابع على الحلقات الظاهرة في المسار التصاعدي
+    - Anti-AFK + تنظيف آمن عند إعادة التشغيل
 ]]
 
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local Camera = workspace.CurrentCamera
+local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local GUI_NAME = "AhmedEssam_RelicLocatorUI"
-local HL_NAME = "AhmedEssam_RelicHighlight"
-
-if getgenv and getgenv().NorthstarRelicCleanup then
-	pcall(getgenv().NorthstarRelicCleanup)
+local GUI_NAME = "AhmedEssam_AboveCloudsUI"
+if getgenv and getgenv().AboveCloudsCleanup then
+	pcall(getgenv().AboveCloudsCleanup)
 end
-
 if PlayerGui:FindFirstChild(GUI_NAME) then
 	PlayerGui[GUI_NAME]:Destroy()
 end
 
-for _, d in ipairs(workspace:GetDescendants()) do
-	if d:IsA("Highlight") and d.Name == HL_NAME then
-		d:Destroy()
-	end
-end
+local Coords = {
+	BaseCliff = Vector3.new(690, 135, -1693),
+	StartPeak = Vector3.new(628, 327, -2051),
+	AboveClouds = Vector3.new(1450, 2600, -1725),
+}
 
 local Config = {
-	TargetLabel = "Northstar Relic",
-	ScanInterval = 1.2,
-	IncludeReplicatedStorage = false, -- فعّلها لو حابب تشيك على ReplicatedStorage (ممكن تكون أبطأ شوية)
+	AntiAFK = true,
+	RingStepDelay = 0.28,
+	MaxRingDistance = 900,
 }
 
 local State = {
-	Running = true,
-	FoundCount = 0,
-	LocationText = "لم يُعثر عليها بعد",
-	TrackedWorldObj = nil,
-	TrackedPart = nil,
-	CurrentHighlight = nil,
+	AutoRings = false,
+	Visited = setmetatable({}, { __mode = "k" }),
 }
 
-local function normalize(s)
-	return string.lower(tostring(s or "")):gsub("[%s_%-%(%)%[%]]", "")
+local function getHRP()
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChild("HumanoidRootPart")
 end
 
-local function hasRelicText(text)
-	local n = normalize(text)
-	if n == "" then return false end
-	return string.find(n, "northstarrelic", 1, true) ~= nil
-		or (string.find(n, "northstar", 1, true) ~= nil and string.find(n, "relic", 1, true) ~= nil)
-end
-
-local function matchesRelic(obj)
-	if not obj or not obj.Parent then return false end
-	if obj:IsDescendantOf(PlayerGui) and obj.Name == GUI_NAME then return false end
-
-	local okName, nameVal = pcall(function() return tostring(obj.Name) end)
-	if okName and hasRelicText(nameVal) then
-		return true
-	end
-
-	if obj:IsA("StringValue") then
-		local okStr, strVal = pcall(function() return tostring(obj.Value) end)
-		if okStr and hasRelicText(strVal) then
-			return true
-		end
-	end
-
-	local okAttrs, attrs = pcall(function() return obj:GetAttributes() end)
-	if okAttrs and type(attrs) == "table" then
-		for k, v in pairs(attrs) do
-			if hasRelicText(k) or hasRelicText(v) then
-				return true
-			end
-		end
-	end
-
-	return false
-end
-
-local function getPartFromObj(obj)
+local function getPart(obj)
 	if not obj or not obj.Parent then return nil end
 	if obj:IsA("BasePart") then return obj end
 	if obj:IsA("Model") then
 		return obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart", true)
 	end
-	if obj.Parent and obj.Parent:IsA("BasePart") then return obj.Parent end
-	if obj.Parent and obj.Parent:IsA("Model") then
-		return obj.Parent.PrimaryPart or obj.Parent:FindFirstChildWhichIsA("BasePart", true)
-	end
 	return obj:FindFirstChildWhichIsA("BasePart", true)
 end
 
-local function getDistanceText(part)
-	local char = LocalPlayer.Character
-	local hrp = char and char:FindFirstChild("HumanoidRootPart")
-	if hrp and part then
-		local dist = math.floor((part.Position - hrp.Position).Magnitude)
-		return string.format(" (%d studs)", dist)
-	end
-	return ""
+local function tpTo(pos, yOffset)
+	local hrp = getHRP()
+	if not hrp then return false end
+	hrp.AssemblyLinearVelocity = Vector3.zero
+	hrp.AssemblyAngularVelocity = Vector3.zero
+	hrp.CFrame = CFrame.new(pos + Vector3.new(0, yOffset or 3, 0))
+	return true
 end
 
-local function getDetailedLocation(obj, part)
-	if not obj then return "غير معروف" end
-	local bag = LocalPlayer:FindFirstChild("Backpack")
-	if bag and obj:IsDescendantOf(bag) then
-		return "المخزون (Backpack)"
-	end
-	if LocalPlayer.Character and obj:IsDescendantOf(LocalPlayer.Character) then
-		return "متسليحة في يدك / الشخصية"
-	end
-	if obj:IsDescendantOf(PlayerGui) then
-		return "واجهة اللاعب (PlayerGui)"
-	end
-	if obj:IsDescendantOf(workspace) then
-		local parentName = (obj.Parent and obj.Parent ~= workspace) and (" داخل " .. obj.Parent.Name) or ""
-		return "العالم (Workspace)" .. parentName .. getDistanceText(part)
-	end
-	if obj:IsDescendantOf(ReplicatedStorage) then
-		return "ReplicatedStorage (غير مفعّلة في العالم)"
-	end
-	return obj:GetFullName()
+local function isRingCandidate(obj)
+	if not obj or not obj.Parent then return false end
+	local n = string.lower(obj.Name)
+	local matchesName = string.find(n, "ring", 1, true)
+		or string.find(n, "hoop", 1, true)
+		or string.find(n, "cloud", 1, true)
+		or string.find(n, "glider", 1, true)
+		or string.find(n, "checkpoint", 1, true)
+
+	if not matchesName then return false end
+	local part = getPart(obj)
+	return part ~= nil
 end
 
--- ============ عناصر التوجيه المرئية ============
-local line = Drawing.new("Line")
-line.Visible = false
-line.Color = Color3.fromRGB(56, 189, 248)
-line.Thickness = 2
-line.Transparency = 1
+local function findNextRing()
+	local hrp = getHRP()
+	if not hrp then return nil, nil end
 
-local tagText = Drawing.new("Text")
-tagText.Visible = false
-tagText.Color = Color3.fromRGB(250, 204, 21)
-tagText.Size = 15
-tagText.Center = true
-tagText.Outline = true
-tagText.OutlineColor = Color3.fromRGB(0, 0, 0)
+	local bestObj, bestPart, bestScore = nil, nil, math.huge
+	local startPos = Coords.StartPeak
+	local endPos = Coords.AboveClouds
 
-local function clearVisuals()
-	if State.CurrentHighlight then
-		State.CurrentHighlight:Destroy()
-		State.CurrentHighlight = nil
+	for _, d in ipairs(workspace:GetDescendants()) do
+		if not State.Visited[d] and isRingCandidate(d) then
+			local part = getPart(d)
+			if part then
+				local distToPlayer = (part.Position - hrp.Position).Magnitude
+				-- يفضل الحلقات الأقرب في الاتجاه التصاعدي نحو السحابة
+				local progress = (part.Position - startPos).Magnitude
+				local distToGoal = (part.Position - endPos).Magnitude
+				if distToPlayer <= Config.MaxRingDistance then
+					local score = distToPlayer + (distToGoal * 0.25) - (progress * 0.05)
+					if score < bestScore then
+						bestScore = score
+						bestObj = d
+						bestPart = part
+					end
+				end
+			end
+		end
 	end
-	State.TrackedWorldObj = nil
-	State.TrackedPart = nil
-	line.Visible = false
-	tagText.Visible = false
-end
 
-local function attachWorldVisuals(obj, part)
-	if State.TrackedWorldObj == obj and State.CurrentHighlight and State.CurrentHighlight.Parent then
-		State.TrackedPart = part
-		return
-	end
-	clearVisuals()
-	if not obj or not part then return end
-
-	local hl = Instance.new("Highlight")
-	hl.Name = HL_NAME
-	hl.FillColor = Color3.fromRGB(56, 189, 248)
-	hl.OutlineColor = Color3.fromRGB(255, 255, 255)
-	hl.FillTransparency = 0.35
-	hl.OutlineTransparency = 0
-	hl.Parent = obj
-
-	State.CurrentHighlight = hl
-	State.TrackedWorldObj = obj
-	State.TrackedPart = part
+	return bestObj, bestPart
 end
 
 -- ============ الواجهة ============
@@ -182,8 +111,8 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = PlayerGui
 
 local Card = Instance.new("Frame")
-Card.Size = UDim2.new(0, 290, 0, 136)
-Card.Position = UDim2.new(0.5, -145, 0.14, 0)
+Card.Size = UDim2.new(0, 275, 0, 214)
+Card.Position = UDim2.new(0.5, -137, 0.20, 0)
 Card.BackgroundColor3 = Color3.fromRGB(15, 19, 28)
 Card.BorderSizePixel = 0
 Card.Active = true
@@ -196,159 +125,113 @@ local Header = Instance.new("TextLabel")
 Header.Size = UDim2.new(1, -20, 0, 22)
 Header.Position = UDim2.new(0, 10, 0, 6)
 Header.BackgroundTransparency = 1
-Header.Text = Config.TargetLabel .. " | كاشف المكان"
+Header.Text = "Above the Clouds | مسار الحلقات"
 Header.TextColor3 = Color3.fromRGB(248, 250, 252)
 Header.Font = Enum.Font.GothamBold
 Header.TextSize = 12
 Header.TextXAlignment = Enum.TextXAlignment.Left
 Header.Parent = Card
 
-local CountLbl = Instance.new("TextLabel")
-CountLbl.Size = UDim2.new(1, -20, 0, 20)
-CountLbl.Position = UDim2.new(0, 10, 0, 28)
-CountLbl.BackgroundTransparency = 1
-CountLbl.Text = "العدد المرصود: 0"
-CountLbl.TextColor3 = Color3.fromRGB(56, 189, 248)
-CountLbl.Font = Enum.Font.Gotham
-CountLbl.TextSize = 11
-CountLbl.TextXAlignment = Enum.TextXAlignment.Left
-CountLbl.Parent = Card
+local StatusLbl = Instance.new("TextLabel")
+StatusLbl.Size = UDim2.new(1, -20, 0, 24)
+StatusLbl.Position = UDim2.new(0, 10, 0, 28)
+StatusLbl.BackgroundTransparency = 1
+StatusLbl.Text = "جاهز: اختر البداية أو الحلقات"
+StatusLbl.TextColor3 = Color3.fromRGB(148, 163, 184)
+StatusLbl.Font = Enum.Font.Gotham
+StatusLbl.TextSize = 11
+StatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+StatusLbl.Parent = Card
 
-local LocLbl = Instance.new("TextLabel")
-LocLbl.Size = UDim2.new(1, -20, 0, 42)
-LocLbl.Position = UDim2.new(0, 10, 0, 48)
-LocLbl.BackgroundTransparency = 1
-LocLbl.Text = "المكان: جاري البحث..."
-LocLbl.TextColor3 = Color3.fromRGB(226, 232, 240)
-LocLbl.Font = Enum.Font.Gotham
-LocLbl.TextSize = 11
-LocLbl.TextXAlignment = Enum.TextXAlignment.Left
-LocLbl.TextYAlignment = Enum.TextYAlignment.Top
-LocLbl.TextWrapped = true
-LocLbl.Parent = Card
-
-local ToggleBtn = Instance.new("TextButton")
-ToggleBtn.Size = UDim2.new(1, -20, 0, 30)
-ToggleBtn.Position = UDim2.new(0, 10, 0, 96)
-ToggleBtn.BackgroundColor3 = Color3.fromRGB(239, 68, 68)
-ToggleBtn.Text = "إيقاف البحث"
-ToggleBtn.TextColor3 = Color3.new(1, 1, 1)
-ToggleBtn.Font = Enum.Font.GothamBold
-ToggleBtn.TextSize = 12
-ToggleBtn.Parent = Card
-Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 8)
-
--- ============ منطق البحث ============
-local function scanForRelic()
-	local roots = {
-		LocalPlayer:FindFirstChild("Backpack"),
-		LocalPlayer.Character,
-		PlayerGui,
-		workspace,
-	}
-	if Config.IncludeReplicatedStorage then
-		table.insert(roots, ReplicatedStorage)
-	end
-
-	local matches = {}
-	local seen = setmetatable({}, { __mode = "k" })
-
-	for _, root in ipairs(roots) do
-		if root then
-			pcall(function()
-				for _, desc in ipairs(root:GetDescendants()) do
-					if not seen[desc] and matchesRelic(desc) then
-						seen[desc] = true
-						local part = getPartFromObj(desc)
-						table.insert(matches, {
-							obj = desc,
-							part = part,
-							loc = getDetailedLocation(desc, part),
-						})
-					end
-				end
-			end)
-		end
-	end
-
-	State.FoundCount = #matches
-	CountLbl.Text = "العدد المرصود: " .. tostring(State.FoundCount)
-
-	if #matches > 0 then
-		local first = matches[1]
-		State.LocationText = first.loc
-		LocLbl.Text = "المكان: " .. first.loc
-		LocLbl.TextColor3 = Color3.fromRGB(52, 211, 153)
-
-		if first.obj:IsDescendantOf(workspace) and first.part then
-			attachWorldVisuals(first.obj, first.part)
-		else
-			clearVisuals()
-		end
-
-		print(string.format("[Northstar Relic] لُقيت (%d) -> %s | المسار: %s", #matches, first.loc, first.obj:GetFullName()))
-	else
-		State.LocationText = "غير موجودة حالياً في الكلاينت"
-		LocLbl.Text = "المكان: غير موجودة حالياً في الكلاينت"
-		LocLbl.TextColor3 = Color3.fromRGB(251, 191, 36)
-		clearVisuals()
-	end
+local function makeBtn(text, yPos, color)
+	local btn = Instance.new("TextButton")
+	btn.Size = UDim2.new(1, -20, 0, 32)
+	btn.Position = UDim2.new(0, 10, 0, yPos)
+	btn.BackgroundColor3 = color
+	btn.Text = text
+	btn.TextColor3 = Color3.new(1, 1, 1)
+	btn.Font = Enum.Font.GothamBold
+	btn.TextSize = 12
+	btn.Parent = Card
+	Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 8)
+	return btn
 end
 
--- ============ تشغيل وتحديث ============
-local renderConn = RunService.RenderStepped:Connect(function()
-	local part = State.TrackedPart
-	local obj = State.TrackedWorldObj
-	if not State.Running or not obj or not obj.Parent or not part or not part.Parent then
-		line.Visible = false
-		tagText.Visible = false
-		return
-	end
+local StartBtn = makeBtn("1. انتقال للقمة (628, 327, -2051)", 58, Color3.fromRGB(14, 165, 233))
+local RingsBtn = makeBtn("2. تشغيل المرور على الحلقات", 96, Color3.fromRGB(16, 185, 129))
+local CloudsBtn = makeBtn("3. انتقال مباشر للسحابة (2600)", 134, Color3.fromRGB(139, 92, 246))
+local ResetBtn = makeBtn("إعادة تصفير سجل الحلقات", 172, Color3.fromRGB(51, 65, 85))
 
-	local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
-	if onScreen and screenPos.Z > 0 then
-		line.From = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
-		line.To = Vector2.new(screenPos.X, screenPos.Y)
-		line.Visible = true
-
-		tagText.Text = Config.TargetLabel .. getDistanceText(part)
-		tagText.Position = Vector2.new(screenPos.X, screenPos.Y - 20)
-		tagText.Visible = true
-	else
-		line.Visible = false
-		tagText.Visible = false
+StartBtn.MouseButton1Click:Connect(function()
+	if tpTo(Coords.StartPeak, 4) then
+		StatusLbl.Text = "تم الانتقال إلى قمة البداية"
+		StatusLbl.TextColor3 = Color3.fromRGB(56, 189, 248)
 	end
 end)
 
-task.spawn(function()
+CloudsBtn.MouseButton1Click:Connect(function()
+	if tpTo(Coords.AboveClouds, 5) then
+		StatusLbl.Text = "تم الوصول إلى Above the Clouds"
+		StatusLbl.TextColor3 = Color3.fromRGB(192, 132, 252)
+	end
+end)
+
+ResetBtn.MouseButton1Click:Connect(function()
+	State.Visited = setmetatable({}, { __mode = "k" })
+	StatusLbl.Text = "تم تصفير الحلقات المزارة"
+	StatusLbl.TextColor3 = Color3.fromRGB(251, 191, 36)
+end)
+
+RingsBtn.MouseButton1Click:Connect(function()
+	State.AutoRings = not State.AutoRings
+	if State.AutoRings then
+		RingsBtn.Text = "إيقاف المرور على الحلقات"
+		RingsBtn.BackgroundColor3 = Color3.fromRGB(239, 68, 68)
+		StatusLbl.Text = "جاري تتبع الحلقات..."
+		StatusLbl.TextColor3 = Color3.fromRGB(52, 211, 153)
+	else
+		RingsBtn.Text = "2. تشغيل المرور على الحلقات"
+		RingsBtn.BackgroundColor3 = Color3.fromRGB(16, 185, 129)
+		StatusLbl.Text = "متوقف"
+		StatusLbl.TextColor3 = Color3.fromRGB(148, 163, 184)
+	end
+end)
+
+local loopThread = task.spawn(function()
 	while true do
-		if State.Running then
-			pcall(scanForRelic)
+		if State.AutoRings then
+			local ringObj, ringPart = findNextRing()
+			local hrp = getHRP()
+			if ringObj and ringPart and hrp then
+				State.Visited[ringObj] = true
+				hrp.CFrame = ringPart.CFrame * CFrame.new(0, 1.5, 0)
+				if typeof(firetouchinterest) == "function" then
+					pcall(function()
+						firetouchinterest(hrp, ringPart, 0)
+						task.wait(0.05)
+						firetouchinterest(hrp, ringPart, 1)
+					end)
+				end
+				StatusLbl.Text = "عبر حلقة: " .. tostring(ringObj.Name)
+			else
+				StatusLbl.Text = "بانتظار ظهور الحلقة التالية..."
+			end
 		end
-		task.wait(Config.ScanInterval)
+		task.wait(Config.RingStepDelay)
 	end
 end)
 
-ToggleBtn.MouseButton1Click:Connect(function()
-	State.Running = not State.Running
-	ToggleBtn.Text = State.Running and "إيقاف البحث" or "تشغيل البحث"
-	ToggleBtn.BackgroundColor3 = State.Running and Color3.fromRGB(239, 68, 68) or Color3.fromRGB(16, 185, 129)
-	if not State.Running then
-		clearVisuals()
-		LocLbl.Text = "المكان: البحث متوقف"
-		LocLbl.TextColor3 = Color3.fromRGB(148, 163, 184)
-	else
-		pcall(scanForRelic)
+LocalPlayer.Idled:Connect(function()
+	if Config.AntiAFK then
+		VirtualUser:CaptureController()
+		VirtualUser:ClickButton2(Vector2.new())
 	end
 end)
 
 if getgenv then
-	getgenv().NorthstarRelicCleanup = function()
-		State.Running = false
-		if renderConn then renderConn:Disconnect() end
-		clearVisuals()
-		if line then pcall(function() line:Remove() end) end
-		if tagText then pcall(function() tagText:Remove() end) end
+	getgenv().AboveCloudsCleanup = function()
+		State.AutoRings = false
+		task.cancel(loopThread)
 		if ScreenGui then ScreenGui:Destroy() end
 	end
 end
