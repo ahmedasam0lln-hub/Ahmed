@@ -1,19 +1,18 @@
 --[[
-    Ahmed Essam | Above the Clouds Rings Script (Fisch)
-    - انتقال لبداية القمة (628, 327, -2051) أو الوصول للسحابة (1450, 2600, -1725)
-    - تتبع ومرور متتابع على الحلقات الظاهرة في المسار التصاعدي
-    - Anti-AFK + تنظيف آمن عند إعادة التشغيل
+    Ahmed Essam | Above the Clouds Hang Glider Rings Script (Fisch)
+    - يبحث عن Hang Glider ويمسكه ويفعّله تلقائياً عند التشغيل/المرور
+    - انتقال للقمة (628, 327, -2051) أو السحابة (1450, 2600, -1725)
+    - تتبع ومرور متتابع على الحلقات الظاهرة بالشراع + Anti-AFK
 ]]
 
 local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
 local VirtualUser = game:GetService("VirtualUser")
 local LocalPlayer = Players.LocalPlayer
 local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
-local GUI_NAME = "AhmedEssam_AboveCloudsUI"
-if getgenv and getgenv().AboveCloudsCleanup then
-	pcall(getgenv().AboveCloudsCleanup)
+local GUI_NAME = "AhmedEssam_GliderRingsUI"
+if getgenv and getgenv().GliderRingsCleanup then
+	pcall(getgenv().GliderRingsCleanup)
 end
 if PlayerGui:FindFirstChild(GUI_NAME) then
 	PlayerGui[GUI_NAME]:Destroy()
@@ -27,6 +26,7 @@ local Coords = {
 
 local Config = {
 	AntiAFK = true,
+	AutoEquipGlider = true,
 	RingStepDelay = 0.28,
 	MaxRingDistance = 900,
 }
@@ -41,6 +41,56 @@ local function getHRP()
 	return char and char:FindFirstChild("HumanoidRootPart")
 end
 
+local function getHumanoid()
+	local char = LocalPlayer.Character
+	return char and char:FindFirstChildWhichIsA("Humanoid")
+end
+
+local function findGliderTool()
+	local char = LocalPlayer.Character
+	if char then
+		for _, item in ipairs(char:GetChildren()) do
+			if item:IsA("Tool") and string.find(string.lower(item.Name), "glider", 1, true) then
+				return item
+			end
+		end
+	end
+
+	local bag = LocalPlayer:FindFirstChild("Backpack")
+	if bag then
+		for _, item in ipairs(bag:GetChildren()) do
+			if item:IsA("Tool") and string.find(string.lower(item.Name), "glider", 1, true) then
+				return item
+			end
+		end
+	end
+
+	return nil
+end
+
+local function ensureGliderEquippedAndActive()
+	if not Config.AutoEquipGlider then return nil end
+	local tool = findGliderTool()
+	local hum = getHumanoid()
+	local char = LocalPlayer.Character
+	if not tool or not hum or not char then return nil end
+
+	if tool.Parent ~= char then
+		pcall(function()
+			hum:EquipTool(tool)
+		end)
+		task.wait(0.12)
+	end
+
+	if tool.Parent == char then
+		pcall(function()
+			tool:Activate()
+		end)
+	end
+
+	return tool
+end
+
 local function getPart(obj)
 	if not obj or not obj.Parent then return nil end
 	if obj:IsA("BasePart") then return obj end
@@ -53,6 +103,7 @@ end
 local function tpTo(pos, yOffset)
 	local hrp = getHRP()
 	if not hrp then return false end
+	ensureGliderEquippedAndActive()
 	hrp.AssemblyLinearVelocity = Vector3.zero
 	hrp.AssemblyAngularVelocity = Vector3.zero
 	hrp.CFrame = CFrame.new(pos + Vector3.new(0, yOffset or 3, 0))
@@ -69,8 +120,7 @@ local function isRingCandidate(obj)
 		or string.find(n, "checkpoint", 1, true)
 
 	if not matchesName then return false end
-	local part = getPart(obj)
-	return part ~= nil
+	return getPart(obj) ~= nil
 end
 
 local function findNextRing()
@@ -86,7 +136,6 @@ local function findNextRing()
 			local part = getPart(d)
 			if part then
 				local distToPlayer = (part.Position - hrp.Position).Magnitude
-				-- يفضل الحلقات الأقرب في الاتجاه التصاعدي نحو السحابة
 				local progress = (part.Position - startPos).Magnitude
 				local distToGoal = (part.Position - endPos).Magnitude
 				if distToPlayer <= Config.MaxRingDistance then
@@ -111,8 +160,8 @@ ScreenGui.ResetOnSpawn = false
 ScreenGui.Parent = PlayerGui
 
 local Card = Instance.new("Frame")
-Card.Size = UDim2.new(0, 275, 0, 214)
-Card.Position = UDim2.new(0.5, -137, 0.20, 0)
+Card.Size = UDim2.new(0, 280, 0, 248)
+Card.Position = UDim2.new(0.5, -140, 0.20, 0)
 Card.BackgroundColor3 = Color3.fromRGB(15, 19, 28)
 Card.BorderSizePixel = 0
 Card.Active = true
@@ -125,7 +174,7 @@ local Header = Instance.new("TextLabel")
 Header.Size = UDim2.new(1, -20, 0, 22)
 Header.Position = UDim2.new(0, 10, 0, 6)
 Header.BackgroundTransparency = 1
-Header.Text = "Above the Clouds | مسار الحلقات"
+Header.Text = "Above the Clouds | Hang Glider"
 Header.TextColor3 = Color3.fromRGB(248, 250, 252)
 Header.Font = Enum.Font.GothamBold
 Header.TextSize = 12
@@ -136,7 +185,7 @@ local StatusLbl = Instance.new("TextLabel")
 StatusLbl.Size = UDim2.new(1, -20, 0, 24)
 StatusLbl.Position = UDim2.new(0, 10, 0, 28)
 StatusLbl.BackgroundTransparency = 1
-StatusLbl.Text = "جاهز: اختر البداية أو الحلقات"
+StatusLbl.Text = "جاهز: اختر البداية أو الشراع"
 StatusLbl.TextColor3 = Color3.fromRGB(148, 163, 184)
 StatusLbl.Font = Enum.Font.Gotham
 StatusLbl.TextSize = 11
@@ -157,10 +206,22 @@ local function makeBtn(text, yPos, color)
 	return btn
 end
 
-local StartBtn = makeBtn("1. انتقال للقمة (628, 327, -2051)", 58, Color3.fromRGB(14, 165, 233))
-local RingsBtn = makeBtn("2. تشغيل المرور على الحلقات", 96, Color3.fromRGB(16, 185, 129))
-local CloudsBtn = makeBtn("3. انتقال مباشر للسحابة (2600)", 134, Color3.fromRGB(139, 92, 246))
-local ResetBtn = makeBtn("إعادة تصفير سجل الحلقات", 172, Color3.fromRGB(51, 65, 85))
+local GliderBtn = makeBtn("فتح وتفعيل Hang Glider", 58, Color3.fromRGB(245, 158, 11))
+local StartBtn = makeBtn("1. انتقال للقمة (628, 327, -2051)", 96, Color3.fromRGB(14, 165, 233))
+local RingsBtn = makeBtn("2. عبور الحلقات بالشراع", 134, Color3.fromRGB(16, 185, 129))
+local CloudsBtn = makeBtn("3. انتقال مباشر للسحابة (2600)", 172, Color3.fromRGB(139, 92, 246))
+local ResetBtn = makeBtn("إعادة تصفير سجل الحلقات", 210, Color3.fromRGB(51, 65, 85))
+
+GliderBtn.MouseButton1Click:Connect(function()
+	local g = ensureGliderEquippedAndActive()
+	if g then
+		StatusLbl.Text = "تم تفعيل: " .. g.Name
+		StatusLbl.TextColor3 = Color3.fromRGB(251, 191, 36)
+	else
+		StatusLbl.Text = "لم يُعثر على Hang Glider في الحقيبة"
+		StatusLbl.TextColor3 = Color3.fromRGB(248, 113, 113)
+	end
+end)
 
 StartBtn.MouseButton1Click:Connect(function()
 	if tpTo(Coords.StartPeak, 4) then
@@ -185,12 +246,13 @@ end)
 RingsBtn.MouseButton1Click:Connect(function()
 	State.AutoRings = not State.AutoRings
 	if State.AutoRings then
-		RingsBtn.Text = "إيقاف المرور على الحلقات"
+		ensureGliderEquippedAndActive()
+		RingsBtn.Text = "إيقاف عبور الحلقات"
 		RingsBtn.BackgroundColor3 = Color3.fromRGB(239, 68, 68)
-		StatusLbl.Text = "جاري تتبع الحلقات..."
+		StatusLbl.Text = "جاري العبور بالشراع..."
 		StatusLbl.TextColor3 = Color3.fromRGB(52, 211, 153)
 	else
-		RingsBtn.Text = "2. تشغيل المرور على الحلقات"
+		RingsBtn.Text = "2. عبور الحلقات بالشراع"
 		RingsBtn.BackgroundColor3 = Color3.fromRGB(16, 185, 129)
 		StatusLbl.Text = "متوقف"
 		StatusLbl.TextColor3 = Color3.fromRGB(148, 163, 184)
@@ -200,6 +262,7 @@ end)
 local loopThread = task.spawn(function()
 	while true do
 		if State.AutoRings then
+			ensureGliderEquippedAndActive()
 			local ringObj, ringPart = findNextRing()
 			local hrp = getHRP()
 			if ringObj and ringPart and hrp then
@@ -212,7 +275,7 @@ local loopThread = task.spawn(function()
 						firetouchinterest(hrp, ringPart, 1)
 					end)
 				end
-				StatusLbl.Text = "عبر حلقة: " .. tostring(ringObj.Name)
+				StatusLbl.Text = "عبر بالشراع: " .. tostring(ringObj.Name)
 			else
 				StatusLbl.Text = "بانتظار ظهور الحلقة التالية..."
 			end
@@ -229,7 +292,7 @@ LocalPlayer.Idled:Connect(function()
 end)
 
 if getgenv then
-	getgenv().AboveCloudsCleanup = function()
+	getgenv().GliderRingsCleanup = function()
 		State.AutoRings = false
 		task.cancel(loopThread)
 		if ScreenGui then ScreenGui:Destroy() end
