@@ -42,6 +42,7 @@ local Runtime = {
 }
 
 local PriorityRods = {
+    "Nates Blade",
     "Snowman Rod",
     "Northstar Line",
     "Krampus-Kutter",
@@ -50,6 +51,8 @@ local PriorityRods = {
 }
 
 local FallbackKeywords = {
+    "Nates Blade",
+    "Blade",
     "Rod",
     "Line",
     "Kutter",
@@ -309,6 +312,7 @@ local function castRod()
 end
 
 local function handleShake(shakeUI)
+    if PlayerGui:FindFirstChild("reel") or PlayerGui:FindFirstChild("FishingGui") then return end
     if tick() - Runtime.LastShakeClick < QuestConfig.ShakeCooldown then return end
 
     local safezone = shakeUI:FindFirstChild("safezone")
