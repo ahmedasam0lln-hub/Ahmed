@@ -1,7 +1,5 @@
 --[[
-    Ahmed Essam | Northstar Relic Multi-Tracker (Fisch)
-    - يتجاهل أي Relic موجودة داخل شخصية لاعب آخر (p.Character)
-    - يحتفظ بكل التعديلات السابقة (بدون GetDebugId، getCanonicalRoot دقيق، Highlight في ScreenGui، Cleanup عبر State.Alive)
+    Ahmed Essam | Northstar Relic Multi-Tracker (For Ahmed_fich.lua)
 ]]
 
 local Players = game:GetService("Players")
@@ -24,7 +22,7 @@ end
 local Config = {
 	TargetLabel = "Northstar Relic",
 	PlayerCheckInterval = 1.0,
-	WorldFallbackInterval = 30.0, -- ارفعها إلى 60 إذا رغبت في تقليل الفحص الاحتياطي أكثر
+	WorldFallbackInterval = 30.0,
 	MaxHighlights = 10,
 }
 
@@ -34,7 +32,7 @@ local State = {
 	WorldEntries = {},
 	PlayerEntries = {},
 	PrimaryWorldEntry = nil,
-	Highlights = {}, -- [rootObj] = Highlight
+	Highlights = {},
 }
 
 local function normalize(s)
@@ -137,7 +135,6 @@ local function getWorldLocationText(rootObj, dist)
 	return "العالم" .. container .. distStr
 end
 
--- ============ الواجهة ============
 local ScreenGui = Instance.new("ScreenGui")
 ScreenGui.Name = GUI_NAME
 ScreenGui.ResetOnSpawn = false
@@ -200,7 +197,6 @@ ToggleBtn.TextSize = 12
 ToggleBtn.Parent = Card
 Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 8)
 
--- ============ عناصر التوجيه المرئية ============
 local line = Drawing.new("Line")
 line.Visible = false
 line.Color = Color3.fromRGB(56, 189, 248)
@@ -272,7 +268,6 @@ local function syncWorldHighlights(entries)
 	end
 end
 
--- ============ منطق الرصد والتحديث ============
 local worldByRoot = {}
 local playerByRoot = {}
 
@@ -415,3 +410,119 @@ local function rebuildSortedListsAndUI()
 			local d2Str = d2 and (tostring(d2) .. "s") or "?"
 			LocLbl.Text = string.format("الأقرب: %s\nالثانية: %s (%s)", first.loc, worldList[2].rootObj.Name, d2Str)
 		else
+			LocLbl.Text = "المكان: " .. first.loc
+		end
+		LocLbl.TextColor3 = Color3.fromRGB(52, 211, 153)
+	elseif #playerList > 0 then
+		clearAllHighlights()
+		State.PrimaryWorldEntry = nil
+		LocLbl.Text = "المكان: " .. playerList[1].loc .. " (لا توجد أخرى في العالم)"
+		LocLbl.TextColor3 = Color3.fromRGB(56, 189, 248)
+	else
+		clearAllHighlights()
+		State.PrimaryWorldEntry = nil
+		LocLbl.Text = "المكان: غير موجودة حالياً (أو خارج نطاق التحميل)"
+		LocLbl.TextColor3 = Color3.fromRGB(251, 191, 36)
+	end
+end
+
+local addedConn = workspace.DescendantAdded:Connect(function(desc)
+	if not State.Alive or not State.Running then return end
+	if isInPlayerScope(desc) then return end
+	task.defer(function()
+		if not State.Alive or not State.Running or not desc.Parent then return end
+		if indexSingleObject(desc) then
+			rebuildSortedListsAndUI()
+		end
+	end)
+end)
+
+local removingConn = workspace.DescendantRemoving:Connect(function(desc)
+	if not State.Alive or not State.Running then return end
+	local root = getCanonicalRoot(desc)
+	if root and worldByRoot[root] and (desc == root or not root.Parent) then
+		worldByRoot[root] = nil
+		rebuildSortedListsAndUI()
+	end
+end)
+
+local renderConn = RunService.RenderStepped:Connect(function()
+	if not State.Alive or not State.Running then
+		line.Visible = false
+		tagText.Visible = false
+		return
+	end
+
+	local primary = State.PrimaryWorldEntry
+	local part = primary and primary.part
+	local obj = primary and primary.rootObj
+
+	if not obj or not obj.Parent or not part or not part.Parent then
+		line.Visible = false
+		tagText.Visible = false
+		return
+	end
+
+	local screenPos, onScreen = Camera:WorldToViewportPoint(part.Position)
+	if onScreen and screenPos.Z > 0 then
+		line.From = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+		line.To = Vector2.new(screenPos.X, screenPos.Y)
+		line.Visible = true
+
+		local d = getDistance(part)
+		local suffix = d and string.format(" (%d studs)", d) or ""
+		local extra = (#State.WorldEntries > 1) and string.format(" [+%d]", #State.WorldEntries - 1) or ""
+		tagText.Text = Config.TargetLabel .. suffix .. extra
+		tagText.Position = Vector2.new(screenPos.X, screenPos.Y - 20)
+		tagText.Visible = true
+	else
+		line.Visible = false
+		tagText.Visible = false
+	end
+end)
+
+local playerLoop = task.spawn(function()
+	local elapsedSinceFallback = 0
+	while State.Alive do
+		if State.Running then
+			elapsedSinceFallback += Config.PlayerCheckInterval
+			if elapsedSinceFallback >= Config.WorldFallbackInterval then
+				elapsedSinceFallback = 0
+				pcall(rebuildWorldIndex)
+			end
+			pcall(refreshPlayerIndex)
+			pcall(rebuildSortedListsAndUI)
+		end
+		task.wait(Config.PlayerCheckInterval)
+	end
+end)
+
+ToggleBtn.MouseButton1Click:Connect(function()
+	State.Running = not State.Running
+	ToggleBtn.Text = State.Running and "إيقاف الرصد" or "تشغيل الرصد"
+	ToggleBtn.BackgroundColor3 = State.Running and Color3.fromRGB(239, 68, 68) or Color3.fromRGB(16, 185, 129)
+	if State.Running then
+		rebuildWorldIndex()
+		refreshPlayerIndex()
+	end
+	rebuildSortedListsAndUI()
+end)
+
+rebuildWorldIndex()
+refreshPlayerIndex()
+rebuildSortedListsAndUI()
+
+if getgenv then
+	getgenv().NorthstarRelicCleanup = function()
+		State.Alive = false
+		State.Running = false
+		if addedConn then addedConn:Disconnect() end
+		if removingConn then removingConn:Disconnect() end
+		if renderConn then renderConn:Disconnect() end
+		pcall(function() task.cancel(playerLoop) end)
+		clearVisuals()
+		if line then pcall(function() line:Remove() end) end
+		if tagText then pcall(function() tagText:Remove() end) end
+		if ScreenGui then pcall(function() ScreenGui:Destroy() end) end
+	end
+end
