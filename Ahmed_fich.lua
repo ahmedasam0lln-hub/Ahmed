@@ -1,19 +1,15 @@
--- VANTA Logger + AutoChop v1
--- كل شيء في ملف واحد: سجل + نسخ + قطع تلقائي + إخفاء/إظهار
-
+-- VANTA Logger + AutoChop v2
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
-local UIS = game:GetService("UserInputService")
 local LP = Players.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
 local TreeChop = RS:WaitForChild("EggGame"):WaitForChild("Remotes"):WaitForChild("TreeChop")
 
--- ===== السجل =====
 local Logs = {}
 local MAX_LOGS = 400
 local running = false
 local interval = 0.75
-local LogScroller, LogLayout, CopyBtn, ChopBtn, HideBtn, ToggleBtn, MainFrame
+local LogScroller, LogLayout, CopyBtn, ChopBtn, HideBtn, ToggleBtn, MainFrame, Status
 
 local function ser(v, depth, seen)
     depth = depth or 0
@@ -53,7 +49,7 @@ local function addLog(name, args, kind)
         lbl.AutomaticSize = Enum.AutomaticSize.Y
         lbl.BackgroundTransparency = 1
         lbl.Text = line
-        lbl.TextColor3 = Color3.fromRGB(220, 220, 230)
+        lbl.TextColor3 = Color3.fromRGB(220,220,230)
         lbl.TextSize = 11
         lbl.Font = Enum.Font.Code
         lbl.TextWrapped = true
@@ -68,10 +64,10 @@ local function addLog(name, args, kind)
             if old then old:Destroy() end
         end
         LogScroller.CanvasSize = UDim2.new(0, 0, 0, LogLayout.AbsoluteContentSize.Y)
+        LogScroller.CanvasPosition = Vector2.new(0, math.huge)
     end
 end
 
--- ===== Hook =====
 local oldNamecall
 oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
     local method = getnamecallmethod()
@@ -83,7 +79,6 @@ oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
     return oldNamecall(self, ...)
 end)
 
--- ===== AutoChop =====
 local function getChar() return LP.Character end
 
 local function equipAxe()
@@ -114,7 +109,7 @@ local function findTree()
         if trees then
             for _, tree in ipairs(trees:GetChildren()) do
                 local part = tree:IsA("BasePart") and tree or tree:FindFirstChildWhichIsA("BasePart", true)
-                if part then
+                if part and part.Parent then
                     local d = (part.Position - root.Position).Magnitude
                     if d < bestDist then
                         bestDist = d
@@ -141,13 +136,15 @@ task.spawn(function()
                         root.CFrame = CFrame.new(found.part.Position + Vector3.new(4, 2, 0), found.part.Position)
                     end
                     TreeChop:FireServer(found.tree)
+                    if Status then Status.Text = "Chopping: "..found.tree.Name end
+                else
+                    if Status then Status.Text = "No tree found" end
                 end
             end
         end
     end
 end)
 
--- ===== الواجهة =====
 local SG = Instance.new("ScreenGui")
 SG.Name = "VantaLogger"
 SG.ResetOnSpawn = false
@@ -156,9 +153,9 @@ SG.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
 SG.Parent = PG
 
 MainFrame = Instance.new("Frame")
-MainFrame.Size = UDim2.new(0, 330, 0, 230)
+MainFrame.Size = UDim2.new(0, 340, 0, 240)
 MainFrame.Position = UDim2.new(0, 8, 0, 70)
-MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+MainFrame.BackgroundColor3 = Color3.fromRGB(20,20,26)
 MainFrame.BorderSizePixel = 0
 MainFrame.Active = true
 MainFrame.Draggable = true
@@ -167,7 +164,7 @@ local c1 = Instance.new("UICorner"); c1.CornerRadius = UDim.new(0,10); c1.Parent
 local st = Instance.new("UIStroke"); st.Color = Color3.fromRGB(60,60,80); st.Parent = MainFrame
 
 local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -150, 0, 26)
+title.Size = UDim2.new(1, -170, 0, 26)
 title.Position = UDim2.new(0, 8, 0, 4)
 title.BackgroundTransparency = 1
 title.Text = "VANTA Logger"
@@ -179,7 +176,7 @@ title.Parent = MainFrame
 
 CopyBtn = Instance.new("TextButton")
 CopyBtn.Size = UDim2.new(0, 50, 0, 22)
-CopyBtn.Position = UDim2.new(1, -126, 0, 4)
+CopyBtn.Position = UDim2.new(1, -136, 0, 4)
 CopyBtn.Text = "COPY"
 CopyBtn.TextColor3 = Color3.fromRGB(20,20,26)
 CopyBtn.BackgroundColor3 = Color3.fromRGB(220,190,110)
@@ -189,8 +186,8 @@ CopyBtn.Parent = MainFrame
 local c2 = Instance.new("UICorner"); c2.CornerRadius = UDim.new(0,6); c2.Parent = CopyBtn
 
 ChopBtn = Instance.new("TextButton")
-ChopBtn.Size = UDim2.new(0, 60, 0, 22)
-ChopBtn.Position = UDim2.new(1, -70, 0, 4)
+ChopBtn.Size = UDim2.new(0, 70, 0, 22)
+ChopBtn.Position = UDim2.new(1, -80, 0, 4)
 ChopBtn.Text = "CHOP"
 ChopBtn.TextColor3 = Color3.fromRGB(20,20,26)
 ChopBtn.BackgroundColor3 = Color3.fromRGB(90,200,130)
@@ -209,9 +206,19 @@ HideBtn.TextSize = 14
 HideBtn.Parent = MainFrame
 local c4 = Instance.new("UICorner"); c4.CornerRadius = UDim.new(0,6); c4.Parent = HideBtn
 
+Status = Instance.new("TextLabel")
+Status.Size = UDim2.new(1, -16, 0, 18)
+Status.Position = UDim2.new(0, 8, 0, 28)
+Status.BackgroundTransparency = 1
+Status.Text = "Idle"
+Status.TextColor3 = Color3.fromRGB(140,140,158)
+Status.TextSize = 10
+Status.TextXAlignment = Enum.TextXAlignment.Left
+Status.Parent = MainFrame
+
 LogScroller = Instance.new("ScrollingFrame")
-LogScroller.Size = UDim2.new(1, -16, 1, -64)
-LogScroller.Position = UDim2.new(0, 8, 0, 32)
+LogScroller.Size = UDim2.new(1, -16, 1, -80)
+LogScroller.Position = UDim2.new(0, 8, 0, 48)
 LogScroller.BackgroundColor3 = Color3.fromRGB(14,14,18)
 LogScroller.BorderSizePixel = 0
 LogScroller.CanvasSize = UDim2.new(0,0,0,0)
@@ -249,6 +256,7 @@ ChopBtn.MouseButton1Click:Connect(function()
     running = not running
     ChopBtn.Text = running and "STOP" or "CHOP"
     ChopBtn.BackgroundColor3 = running and Color3.fromRGB(220,90,90) or Color3.fromRGB(90,200,130)
+    if not running and Status then Status.Text = "Idle" end
 end)
 
 HideBtn.MouseButton1Click:Connect(function()
