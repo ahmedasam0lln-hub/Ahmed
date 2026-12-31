@@ -1,4 +1,4 @@
--- VANTA LOG v3 — logger only, manual play
+-- VantaLog v4 — hook آمن: مفيش namecall جوه __namecall
 local Players = game:GetService("Players")
 local LP = Players.LocalPlayer
 local PG = LP:WaitForChild("PlayerGui")
@@ -14,7 +14,10 @@ local function ser(v, d, seen)
     if t == "nil" then return "nil" end
     if t == "boolean" or t == "number" then return tostring(v) end
     if t == "string" then return string.format("%q", v) end
-    if typeof(v) == "Instance" then return v:GetFullName() end
+    if typeof(v) == "Instance" then
+        local ok, n = pcall(function() return v:GetFullName() end)
+        return ok and n or "Instance"
+    end
     if typeof(v) == "EnumItem" then return tostring(v.EnumType).."."..v.Name end
     if t == "table" then
         seen = seen or {}
@@ -63,19 +66,38 @@ local function addLine(line)
     end
 end
 
+local function processCall(method, inst, args)
+    local ok, name = pcall(function() return inst:GetFullName() end)
+    if not ok then name = "?" end
+    if string.find(name, "UserGenerated.Analytics", 1, true)
+        or string.find(name, "OPstatsRemote", 1, true) then
+        return
+    end
+    local parts = {}
+    for i = 1, args.n do parts[i] = ser(args[i]) end
+    addLine("["..method.."] "..name.."("..table.concat(parts, ", ")..")")
+end
+
+local function processReturn(inst, res)
+    local ok, name = pcall(function() return inst:GetFullName() end)
+    if not ok then return end
+    if string.find(name, "UserGenerated.Analytics", 1, true) then return end
+    local parts = {}
+    for i = 1, res.n do parts[i] = ser(res[i]) end
+    addLine("[RET] "..name.." -> "..table.concat(parts, ", "))
+end
+
 local old
 old = hookmetamethod(game, "__namecall", function(self, ...)
     local m = getnamecallmethod()
-    if (m == "FireServer" or m == "InvokeServer") and typeof(self) == "Instance" then
-        local name = self:GetFullName()
-        if not string.find(name, "UserGenerated.Analytics", 1, true)
-            and not string.find(name, "OPstatsRemote", 1, true) then
-            local args = {...}
-            local parts = {}
-            for i = 1, #args do parts[i] = ser(args[i]) end
-            local line = ("["..m.."] "..name.."("..table.concat(parts, ", ")..")")
-            task.defer(addLine, line)
-        end
+    if m == "FireServer" or m == "InvokeServer" then
+        local args = table.pack(...)
+        task.defer(processCall, m, self, args)
+    end
+    if m == "InvokeServer" then
+        local res = table.pack(old(self, ...))
+        task.defer(processReturn, self, res)
+        return table.unpack(res, 1, res.n)
     end
     return old(self, ...)
 end)
@@ -110,7 +132,7 @@ title.TextXAlignment = Enum.TextXAlignment.Left
 title.Parent = Frame
 
 CountLbl = Instance.new("TextLabel")
-CountLbl.Size = UDim2.new(0, 80, 0, 14)
+CountLbl.Size = UDim2.new(0, 100, 0, 14)
 CountLbl.Position = UDim2.new(0, 10, 0, 26)
 CountLbl.BackgroundTransparency = 1
 CountLbl.Text = "0 events"
@@ -186,4 +208,4 @@ ToggleBtn.MouseButton1Click:Connect(function()
     ToggleBtn.Visible = false
 end)
 
-addLine("[SYS] VantaLog ready — play manually")
+addLine("[SYS] VantaLog v4 ready")
