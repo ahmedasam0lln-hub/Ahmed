@@ -1,366 +1,231 @@
---[[
-    UI Scanner for Chop a Tree and Grow an Egg
-    - واجهة نظيفة قابلة للسحب
-    - يطبع كل TextLabel مع المسار والنص
-    - فلترة بالكلمات المفتاحية
-    - زر نسخ النتائج
---]]
+-- VantaLogger: يسجل كل ما يرسله اللاعب للسيرفر (بيع، شراء، قطع، بيض، تريد...)
+-- زر النسخ + زر الإخفاء (أيقونة صغيرة) بدون إعادة تشغيل
 
 local Players = game:GetService("Players")
-local UserInputService = game:GetService("UserInputService")
-local CoreGui = game:GetService("CoreGui")
+local UIS = game:GetService("UserInputService")
+local RS = game:GetService("ReplicatedStorage")
 
-local player = Players.LocalPlayer
-local playerGui = player:WaitForChild("PlayerGui")
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
 
--- ===== الواجهة الرئيسية =====
-local screenGui = Instance.new("ScreenGui")
-screenGui.Name = "ChopTreeScanner"
-screenGui.ResetOnSpawn = false
-screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
-screenGui.Parent = playerGui
+-- ===== الحالة =====
+local Logs = {}
+local MAX_LOGS = 300
+local Gui, MainFrame, LogScroller, LogLayout, CopyButton, HideButton, ToggleButton
+local Hidden = false
 
-local main = Instance.new("Frame")
-main.Size = UDim2.fromOffset(560, 460)
-main.Position = UDim2.fromScale(0.5, 0.5)
-main.AnchorPoint = Vector2.new(0.5, 0.5)
-main.BackgroundColor3 = Color3.fromRGB(22, 24, 30)
-main.BorderSizePixel = 0
-main.Parent = screenGui
-
-local mainCorner = Instance.new("UICorner")
-mainCorner.CornerRadius = UDim.new(0, 10)
-mainCorner.Parent = main
-
--- ===== الشريط العلوي (قابل للسحب) =====
-local topBar = Instance.new("Frame")
-topBar.Size = UDim2.new(1, 0, 0, 42)
-topBar.BackgroundColor3 = Color3.fromRGB(35, 38, 48)
-topBar.BorderSizePixel = 0
-topBar.Parent = main
-
-local topCorner = Instance.new("UICorner")
-topCorner.CornerRadius = UDim.new(0, 10)
-topCorner.Parent = topBar
-
--- إخفاء الحواف السفلية للشريط
-local topFix = Instance.new("Frame")
-topFix.Size = UDim2.new(1, 0, 0, 10)
-topFix.Position = UDim2.new(0, 0, 1, -10)
-topFix.BackgroundColor3 = Color3.fromRGB(35, 38, 48)
-topFix.BorderSizePixel = 0
-topFix.Parent = topBar
-
-local title = Instance.new("TextLabel")
-title.Size = UDim2.new(1, -90, 1, 0)
-title.Position = UDim2.new(0, 12, 0, 0)
-title.BackgroundTransparency = 1
-title.Text = "🔍 ماسح عناصر الواجهة"
-title.TextColor3 = Color3.fromRGB(255, 255, 255)
-title.TextXAlignment = Enum.TextXAlignment.Left
-title.Font = Enum.Font.GothamBold
-title.TextSize = 16
-title.Parent = topBar
-
--- زر الإغلاق
-local closeBtn = Instance.new("TextButton")
-closeBtn.Size = UDim2.fromOffset(34, 34)
-closeBtn.Position = UDim2.new(1, -42, 0, 4)
-closeBtn.BackgroundColor3 = Color3.fromRGB(200, 55, 55)
-closeBtn.Text = "✕"
-closeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-closeBtn.Font = Enum.Font.GothamBold
-closeBtn.TextSize = 16
-closeBtn.BorderSizePixel = 0
-closeBtn.AutoButtonColor = false
-closeBtn.Parent = topBar
-
-local closeCorner = Instance.new("UICorner")
-closeCorner.CornerRadius = UDim.new(0, 6)
-closeCorner.Parent = closeBtn
-
-closeBtn.MouseButton1Click:Connect(function()
-    screenGui:Destroy()
-end)
-
--- ===== منطق السحب =====
-local dragging = false
-local dragStart, startPos
-
-topBar.InputBegan:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton1
-        or input.UserInputType == Enum.UserInputType.Touch then
-        dragging = true
-        dragStart = input.Position
-        startPos = main.Position
-
-        input.Changed:Connect(function()
-            if input.UserInputState == Enum.UserInputState.End then
-                dragging = false
-            end
-        end)
-    end
-end)
-
-UserInputService.InputChanged:Connect(function(input)
-    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement
-        or input.UserInputType == Enum.UserInputType.Touch) then
-        local delta = input.Position - dragStart
-        main.Position = UDim2.new(
-            startPos.X.Scale, startPos.X.Offset + delta.X,
-            startPos.Y.Scale, startPos.Y.Offset + delta.Y
-        )
-    end
-end)
-
--- ===== شريط الفلترة =====
-local filterBox = Instance.new("TextBox")
-filterBox.Size = UDim2.new(1, -24, 0, 34)
-filterBox.Position = UDim2.new(0, 12, 0, 52)
-filterBox.PlaceholderText = "فلترة بالكلمات المفتاحية (cash, strength, choco...)"
-filterBox.Text = ""
-filterBox.ClearTextOnFocus = false
-filterBox.BackgroundColor3 = Color3.fromRGB(40, 43, 55)
-filterBox.TextColor3 = Color3.fromRGB(255, 255, 255)
-filterBox.PlaceholderColor3 = Color3.fromRGB(140, 145, 160)
-filterBox.Font = Enum.Font.Gotham
-filterBox.TextSize = 13
-filterBox.TextXAlignment = Enum.TextXAlignment.Left
-filterBox.Parent = main
-
-local filterCorner = Instance.new("UICorner")
-filterCorner.CornerRadius = UDim.new(0, 6)
-filterCorner.Parent = filterBox
-
-local filterPad = Instance.new("UIPadding")
-filterPad.PaddingLeft = UDim.new(0, 8)
-filterPad.PaddingRight = UDim.new(0, 8)
-filterPad.Parent = filterBox
-
--- ===== أزرار =====
-local scanBtn = Instance.new("TextButton")
-scanBtn.Size = UDim2.new(0.5, -18, 0, 36)
-scanBtn.Position = UDim2.new(0, 12, 0, 94)
-scanBtn.BackgroundColor3 = Color3.fromRGB(0, 145, 105)
-scanBtn.Text = "🔄 فحص جديد"
-scanBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-scanBtn.Font = Enum.Font.GothamBold
-scanBtn.TextSize = 13
-scanBtn.BorderSizePixel = 0
-scanBtn.AutoButtonColor = false
-scanBtn.Parent = main
-
-local scanCorner = Instance.new("UICorner")
-scanCorner.CornerRadius = UDim.new(0, 6)
-scanCorner.Parent = scanBtn
-
-local copyBtn = Instance.new("TextButton")
-copyBtn.Size = UDim2.new(0.5, -18, 0, 36)
-copyBtn.Position = UDim2.new(0.5, 6, 0, 94)
-copyBtn.BackgroundColor3 = Color3.fromRGB(70, 90, 180)
-copyBtn.Text = "📋 نسخ النتائج"
-copyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
-copyBtn.Font = Enum.Font.GothamBold
-copyBtn.TextSize = 13
-copyBtn.BorderSizePixel = 0
-copyBtn.AutoButtonColor = false
-copyBtn.Parent = main
-
-local copyCorner = Instance.new("UICorner")
-copyCorner.CornerRadius = UDim.new(0, 6)
-copyCorner.Parent = copyBtn
-
--- ===== منطقة النتائج (Scroll) =====
-local resultsFrame = Instance.new("ScrollingFrame")
-resultsFrame.Size = UDim2.new(1, -24, 1, -190)
-resultsFrame.Position = UDim2.new(0, 12, 0, 140)
-resultsFrame.BackgroundColor3 = Color3.fromRGB(30, 33, 42)
-resultsFrame.BorderSizePixel = 0
-resultsFrame.ScrollBarThickness = 6
-resultsFrame.ScrollBarImageColor3 = Color3.fromRGB(100, 105, 120)
-resultsFrame.CanvasSize = UDim2.new(0, 0, 0, 0)
-resultsFrame.AutomaticCanvasSize = Enum.AutomaticSize.Y
-resultsFrame.Parent = main
-
-local resultsCorner = Instance.new("UICorner")
-resultsCorner.CornerRadius = UDim.new(0, 6)
-resultsCorner.Parent = resultsFrame
-
-local listLayout = Instance.new("UIListLayout")
-listLayout.Padding = UDim.new(0, 4)
-listLayout.SortOrder = Enum.SortOrder.LayoutOrder
-listLayout.Parent = resultsFrame
-
-local listPad = Instance.new("UIPadding")
-listPad.PaddingTop = UDim.new(0, 8)
-listPad.PaddingBottom = UDim.new(0, 8)
-listPad.PaddingLeft = UDim.new(0, 8)
-listPad.PaddingRight = UDim.new(0, 8)
-listPad.Parent = resultsFrame
-
--- ===== منطق الفحص =====
-local allResults = {}
-
-local function buildPath(obj, root)
-    local parts = {}
-    local cur = obj
-    while cur and cur ~= root do
-        table.insert(parts, 1, cur.Name)
-        cur = cur.Parent
-    end
-    return root.Name .. "." .. table.concat(parts, ".")
-end
-
-local function scan()
-    allResults = {}
-
-    local roots = {
-        { name = "PlayerGui", root = playerGui },
-        { name = "CoreGui",   root = CoreGui },
-    }
-
-    for _, entry in ipairs(roots) do
-        local ok, desc = pcall(function() return entry.root:GetDescendants() end)
-        if ok then
-            for _, obj in ipairs(desc) do
-                if obj:IsA("TextLabel") and obj.Text ~= "" then
-                    -- تجاهل عناصرنا
-                    local isOurs = false
-                    local p = obj
-                    while p do
-                        if p == main or p == screenGui then isOurs = true; break end
-                        p = p.Parent
-                    end
-                    if not isOurs then
-                        table.insert(allResults, {
-                            path = buildPath(obj, entry.root),
-                            name = obj.Name,
-                            text = obj.Text,
-                            root = entry.name,
-                            obj = obj,
-                        })
-                    end
-                end
-            end
+-- ===== تحويل القيم إلى نص مقروء =====
+local function serialize(v, depth, seen)
+    depth = depth or 0
+    if depth > 4 then return "..." end
+    local t = type(v)
+    if t == "nil" then return "nil" end
+    if t == "boolean" or t == "number" then return tostring(v) end
+    if t == "string" then return string.format("%q", v) end
+    if typeof(v) == "Instance" then return v:GetFullName() end
+    if typeof(v) == "EnumItem" then return tostring(v.EnumType) .. "." .. v.Name end
+    if t == "table" then
+        seen = seen or {}
+        if seen[v] then return "{...}" end
+        seen[v] = true
+        local parts = {}
+        for k, val in pairs(v) do
+            local ks = (type(k) == "string") and k or ("[" .. tostring(k) .. "]")
+            parts[#parts + 1] = ks .. "=" .. serialize(val, depth + 1, seen)
+            if #parts > 20 then break end
         end
+        seen[v] = nil
+        return "{" .. table.concat(parts, ", ") .. "}"
     end
+    local ok, s = pcall(tostring, v)
+    return ok and s or "?"
 end
 
-local function clearResults()
-    for _, child in ipairs(resultsFrame:GetChildren()) do
-        if child:IsA("Frame") or child:IsA("TextLabel") then
-            child:Destroy()
+-- ===== إضافة سجل =====
+local function addLog(name, args, kind)
+    local argStrings = {}
+    for i = 1, #args do
+        argStrings[i] = serialize(args[i])
+    end
+    local line = ("[%s] %s(%s)"):format(kind or "FIRE", name, table.concat(argStrings, ", "))
+    table.insert(Logs, line)
+    if #Logs > MAX_LOGS then
+        table.remove(Logs, 1)
+    end
+    -- تحديث الواجهة
+    if LogScroller then
+        local label = Instance.new("TextLabel")
+        label.Size = UDim2.new(1, -8, 0, 0)
+        label.AutomaticSize = Enum.AutomaticSize.Y
+        label.BackgroundTransparency = 1
+        label.Text = line
+        label.TextColor3 = Color3.fromRGB(220, 220, 230)
+        label.TextSize = 11
+        label.Font = Enum.Font.Code
+        label.TextWrapped = true
+        label.TextXAlignment = Enum.TextXAlignment.Left
+        label.Parent = LogScroller
+        -- إزالة القديم إذا زاد
+        local children = LogScroller:GetChildren()
+        local labels = {}
+        for _, c in ipairs(children) do
+            if c:IsA("TextLabel") then table.insert(labels, c) end
         end
-    end
-end
-
-local function renderResults(filter)
-    clearResults()
-    filter = string.lower(filter or "")
-
-    local shown = 0
-    for _, item in ipairs(allResults) do
-        local combined = string.lower(item.path .. " " .. item.text .. " " .. item.name)
-        if filter == "" or combined:find(filter, 1, true) then
-            shown += 1
-
-            local row = Instance.new("Frame")
-            row.Size = UDim2.new(1, 0, 0, 58)
-            row.BackgroundColor3 = Color3.fromRGB(40, 44, 55)
-            row.BorderSizePixel = 0
-            row.LayoutOrder = shown
-            row.Parent = resultsFrame
-
-            local rowCorner = Instance.new("UICorner")
-            rowCorner.CornerRadius = UDim.new(0, 5)
-            rowCorner.Parent = row
-
-            -- اسم العنصر + الجذر
-            local nameLabel = Instance.new("TextLabel")
-            nameLabel.Size = UDim2.new(1, -12, 0, 18)
-            nameLabel.Position = UDim2.new(0, 8, 0, 4)
-            nameLabel.BackgroundTransparency = 1
-            nameLabel.Text = "[" .. item.root .. "]  " .. item.name
-            nameLabel.TextColor3 = Color3.fromRGB(120, 220, 180)
-            nameLabel.TextXAlignment = Enum.TextXAlignment.Left
-            nameLabel.Font = Enum.Font.GothamBold
-            nameLabel.TextSize = 12
-            nameLabel.Parent = row
-
-            -- النص المعروض
-            local textLabel = Instance.new("TextLabel")
-            textLabel.Size = UDim2.new(1, -12, 0, 16)
-            textLabel.Position = UDim2.new(0, 8, 0, 22)
-            textLabel.BackgroundTransparency = 1
-            textLabel.Text = "Text: " .. item.text
-            textLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-            textLabel.TextXAlignment = Enum.TextXAlignment.Left
-            textLabel.Font = Enum.Font.Gotham
-            textLabel.TextSize = 12
-            textLabel.Parent = row
-
-            -- المسار
-            local pathLabel = Instance.new("TextLabel")
-            pathLabel.Size = UDim2.new(1, -12, 0, 16)
-            pathLabel.Position = UDim2.new(0, 8, 0, 38)
-            pathLabel.BackgroundTransparency = 1
-            pathLabel.Text = "Path: " .. item.path
-            pathLabel.TextColor3 = Color3.fromRGB(160, 165, 180)
-            pathLabel.TextXAlignment = Enum.TextXAlignment.Left
-            pathLabel.Font = Enum.Font.Code
-            pathLabel.TextSize = 10
-            pathLabel.TextTruncate = Enum.TextTruncate.AtEnd
-            pathLabel.Parent = row
+        while #labels > MAX_LOGS do
+            local old = table.remove(labels, 1)
+            if old then old:Destroy() end
         end
-    end
-
-    if shown == 0 then
-        local emptyLabel = Instance.new("TextLabel")
-        emptyLabel.Size = UDim2.new(1, 0, 0, 60)
-        emptyLabel.BackgroundTransparency = 1
-        emptyLabel.Text = "لا توجد نتائج مطابقة"
-        emptyLabel.TextColor3 = Color3.fromRGB(140, 145, 160)
-        emptyLabel.Font = Enum.Font.Gotham
-        emptyLabel.TextSize = 14
-        emptyLabel.Parent = resultsFrame
+        LogScroller.CanvasSize = UDim2.new(0, 0, 0, LogLayout.AbsoluteContentSize.Y)
     end
 end
 
--- ===== الأحداث =====
-scanBtn.MouseButton1Click:Connect(function()
-    scan()
-    renderResults(filterBox.Text)
-end)
+-- ===== Hook كل الـ remotes =====
+local function hookAll()
+    local oldNamecall
+    oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+        local method = getnamecallmethod()
+        if (method == "FireServer" or method == "InvokeServer") and typeof(self) == "Instance" then
+            local args = { ... }
+            local name = self:GetFullName()
+            local kind = (method == "InvokeServer") and "INVOKE" or "FIRE"
+            pcall(addLog, name, args, kind)
+        end
+        return oldNamecall(self, ...)
+    end)
+    return oldNamecall
+end
 
-filterBox:GetPropertyChangedSignal("Text"):Connect(function()
-    renderResults(filterBox.Text)
-end)
+-- ===== بناء الواجهة =====
+local function buildUI()
+    -- حاوية رئيسية
+    Gui = Instance.new("ScreenGui")
+    Gui.Name = "VantaLogger"
+    Gui.ResetOnSpawn = false
+    Gui.IgnoreGuiInset = true
+    Gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    Gui.Parent = PlayerGui
 
-copyBtn.MouseButton1Click:Connect(function()
-    local lines = {}
-    for _, item in ipairs(allResults) do
-        table.insert(lines, "[" .. item.root .. "] " .. item.path)
-        table.insert(lines, "    Name: " .. item.name)
-        table.insert(lines, "    Text: " .. item.text)
-        table.insert(lines, "")
-    end
-    local out = table.concat(lines, "\n")
+    -- نافذة السجل
+    MainFrame = Instance.new("Frame")
+    MainFrame.Name = "Main"
+    MainFrame.Size = UDim2.new(0, 320, 0, 220)
+    MainFrame.Position = UDim2.new(0, 8, 0, 70)
+    MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+    MainFrame.BorderSizePixel = 0
+    MainFrame.Active = true
+    MainFrame.Draggable = true
+    MainFrame.Parent = Gui
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 10)
+    corner.Parent = MainFrame
+    local stroke = Instance.new("UIStroke")
+    stroke.Color = Color3.fromRGB(60, 60, 80)
+    stroke.Parent = MainFrame
 
-    if setclipboard then
-        pcall(function() setclipboard(out) end)
-        copyBtn.Text = "✅ تم النسخ (" .. #allResults .. ")"
-        task.wait(2)
-        copyBtn.Text = "📋 نسخ النتائج"
-    else
-        print("=== نتائج الفحص ===")
-        print(out)
-        copyBtn.Text = "⚠️ انسخ من Console"
-        task.wait(2)
-        copyBtn.Text = "📋 نسخ النتائج"
-    end
-end)
+    -- شريط العنوان
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -80, 0, 26)
+    title.Position = UDim2.new(0, 8, 0, 4)
+    title.BackgroundTransparency = 1
+    title.Text = "VANTA Logger"
+    title.TextColor3 = Color3.fromRGB(240, 210, 120)
+    title.TextSize = 14
+    title.Font = Enum.Font.GothamBold
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Parent = MainFrame
 
--- فحص تلقائي عند التشغيل
-task.wait(1)
-scan()
-renderResults("")
+    -- زر النسخ
+    CopyButton = Instance.new("TextButton")
+    CopyButton.Size = UDim2.new(0, 50, 0, 22)
+    CopyButton.Position = UDim2.new(1, -58, 0, 4)
+    CopyButton.Text = "COPY"
+    CopyButton.TextColor3 = Color3.fromRGB(20, 20, 26)
+    CopyButton.BackgroundColor3 = Color3.fromRGB(220, 190, 110)
+    CopyButton.TextSize = 11
+    CopyButton.Font = Enum.Font.GothamBold
+    CopyButton.Parent = MainFrame
+    local c2 = Instance.new("UICorner")
+    c2.CornerRadius = UDim.new(0, 6)
+    c2.Parent = CopyButton
+
+    -- زر الإخفاء
+    HideButton = Instance.new("TextButton")
+    HideButton.Size = UDim2.new(0, 24, 0, 22)
+    HideButton.Position = UDim2.new(1, -28, 0, 4)
+    HideButton.Text = "—"
+    HideButton.TextColor3 = Color3.fromRGB(200, 200, 210)
+    HideButton.BackgroundColor3 = Color3.fromRGB(40, 40, 55)
+    HideButton.TextSize = 14
+    HideButton.Parent = MainFrame
+    local c3 = Instance.new("UICorner")
+    c3.CornerRadius = UDim.new(0, 6)
+    c3.Parent = HideButton
+
+    -- منطقة السجل
+    LogScroller = Instance.new("ScrollingFrame")
+    LogScroller.Size = UDim2.new(1, -16, 1, -64)
+    LogScroller.Position = UDim2.new(0, 8, 0, 32)
+    LogScroller.BackgroundColor3 = Color3.fromRGB(14, 14, 18)
+    LogScroller.BorderSizePixel = 0
+    LogScroller.CanvasSize = UDim2.new(0, 0, 0, 0)
+    LogScroller.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    LogScroller.ScrollBarThickness = 4
+    LogScroller.Parent = MainFrame
+    local c4 = Instance.new("UICorner")
+    c4.CornerRadius = UDim.new(0, 6)
+    c4.Parent = LogScroller
+
+    LogLayout = Instance.new("UIListLayout")
+    LogLayout.Padding = UDim.new(0, 2)
+    LogLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    LogLayout.Parent = LogScroller
+
+    -- زر الأيقونة (لإظهار النافذة بعد الإخفاء)
+    ToggleButton = Instance.new("TextButton")
+    ToggleButton.Size = UDim2.new(0, 44, 0, 44)
+    ToggleButton.Position = UDim2.new(0, 8, 0, 8)
+    ToggleButton.Text = "V"
+    ToggleButton.TextColor3 = Color3.fromRGB(240, 210, 120)
+    ToggleButton.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+    ToggleButton.TextSize = 18
+    ToggleButton.Font = Enum.Font.GothamBold
+    ToggleButton.Visible = false
+    ToggleButton.Parent = Gui
+    local c5 = Instance.new("UICorner")
+    c5.CornerRadius = UDim.new(0, 22)
+    c5.Parent = ToggleButton
+
+    -- أحداث النسخ
+    CopyButton.MouseButton1Click:Connect(function()
+        local text = table.concat(Logs, "\n")
+        if setclipboard then
+            setclipboard(text)
+        elseif toclipboard then
+            toclipboard(text)
+        end
+        CopyButton.Text = "✓"
+        task.wait(1)
+        CopyButton.Text = "COPY"
+    end)
+
+    -- حدث الإخفاء
+    HideButton.MouseButton1Click:Connect(function()
+        Hidden = true
+        MainFrame.Visible = false
+        ToggleButton.Visible = true
+    end)
+
+    -- حدث إظهار النافذة
+    ToggleButton.MouseButton1Click:Connect(function()
+        Hidden = false
+        MainFrame.Visible = true
+        ToggleButton.Visible = false
+    end)
+end
+
+-- ===== التشغيل =====
+buildUI()
+hookAll()
+
+-- إشعار
+addLog("VantaLogger", { "ready" }, "SYS")
